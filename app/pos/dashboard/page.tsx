@@ -1,4 +1,4 @@
-import { BookOpenCheck, Boxes, Monitor, ShoppingCart } from "lucide-react";
+import { BookOpenCheck, Boxes, Monitor, Phone, ShoppingCart } from "lucide-react";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -24,6 +24,12 @@ export default async function DashboardPage() {
             <BookOpenCheck />
             <h2>Bookings</h2>
             <p>Review imported bookings and continue check-in work.</p>
+            <strong>Open →</strong>
+          </Link>
+          <Link href="/pos/customers">
+            <Phone aria-hidden="true" />
+            <h2>Customers</h2>
+            <p>Look up customer bookings and fast check-in by mobile number.</p>
             <strong>Open →</strong>
           </Link>
           <Link href="/pos/sales">

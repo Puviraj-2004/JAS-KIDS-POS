@@ -1,7 +1,7 @@
 "use client";
 import Image from "next/image";
 import Link from "next/link";
-import { BarChart3, BookOpenCheck, Boxes, Building2, ChevronLeft, ChevronRight, LayoutDashboard, LogOut, type LucideIcon, Menu, PackageOpen, ReceiptText, ShoppingCart, Store, Truck, Tv, UsersRound, X } from "lucide-react";
+import { BarChart3, BookOpenCheck, Boxes, Building2, ChevronLeft, ChevronRight, LayoutDashboard, LogOut, type LucideIcon, Menu, PackageOpen, Phone, ReceiptText, ShoppingCart, Store, Truck, Tv, UsersRound, X } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
@@ -19,6 +19,7 @@ const superAdminLinks: NavItem[] = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
   { href: "/admin/branches", label: "Branches & Reports", icon: Building2 },
   { href: "/admin/staff", label: "Staff & access", icon: UsersRound },
+  { href: "/pos/customers", label: "Customers", icon: Phone },
   { href: "/admin/suppliers", label: "Suppliers & Accounts", icon: Truck },
   { href: "/admin/items", label: "Items, Services & Packages", icon: PackageOpen },
   { href: "/admin/expenses", label: "Expenses", icon: ReceiptText },
@@ -27,6 +28,7 @@ const superAdminLinks: NavItem[] = [
 const branchAdminLinks: NavItem[] = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
   { href: "/pos/bookings", label: "Bookings", icon: BookOpenCheck },
+  { href: "/pos/customers", label: "Customers", icon: Phone },
   { href: "/tv", label: "Live TV Floor", icon: Tv, target: "_blank" },
   { href: "/pos/sales/new", label: "Sales", icon: ShoppingCart },
   { href: "/admin/suppliers", label: "Suppliers & Accounts", icon: Truck },
@@ -38,6 +40,7 @@ const branchAdminLinks: NavItem[] = [
 const cashierLinks: NavItem[] = [
   { href: "/pos/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/pos/bookings", label: "Bookings", icon: BookOpenCheck },
+  { href: "/pos/customers", label: "Customers", icon: Phone },
   { href: "/tv", label: "Live TV Floor", icon: Tv, target: "_blank" },
   { href: "/pos/sales/new", label: "Sales", icon: ShoppingCart },
   { href: "/pos/stock", label: "Stock & Wastage", icon: Boxes },
