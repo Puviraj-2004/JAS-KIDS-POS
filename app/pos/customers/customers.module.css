@@ -118,6 +118,16 @@
   color: var(--pos-muted);
 }
 
+.customerExportActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.customerExportActions button {
+  flex: 1 0 auto;
+}
+
 .customerExportError {
   color: #991b1b;
   font-size: 0.85rem;

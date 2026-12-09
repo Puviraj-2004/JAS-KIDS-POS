@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import styles from "./customers.module.css";
 
 type Branch = { id: string; name: string };
+type ReportFormat = "xlsx" | "pdf";
 
 export default function CustomerReport({ branches, canSelectBranch, today }: {
   branches: Branch[];
@@ -15,15 +16,17 @@ export default function CustomerReport({ branches, canSelectBranch, today }: {
   const [branchId, setBranchId] = useState("");
   const [from, setFrom] = useState(today.slice(0, 7) + "-01");
   const [to, setTo] = useState(today);
-  const [downloading, setDownloading] = useState(false);
+  const [downloading, setDownloading] = useState<ReportFormat | null>(null);
   const [error, setError] = useState("");
 
   async function download(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const format: ReportFormat = submitter instanceof HTMLButtonElement && submitter.value === "pdf" ? "pdf" : "xlsx";
     setError("");
-    setDownloading(true);
+    setDownloading(format);
     try {
-      const query = new URLSearchParams({ from, to });
+      const query = new URLSearchParams({ from, to, format });
       if (canSelectBranch && branchId) query.set("branch_id", branchId);
       const response = await fetch("/api/pos/customers/export?" + query, { cache: "no-store" });
       if (!response.ok) {
@@ -34,7 +37,7 @@ export default function CustomerReport({ branches, canSelectBranch, today }: {
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = url;
-      link.download = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] ?? "customer-report.xlsx";
+      link.download = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] ?? "customer-report." + format;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -42,7 +45,7 @@ export default function CustomerReport({ branches, canSelectBranch, today }: {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Customer report could not be downloaded.");
     } finally {
-      setDownloading(false);
+      setDownloading(null);
     }
   }
 
@@ -70,9 +73,14 @@ export default function CustomerReport({ branches, canSelectBranch, today }: {
             <label>To<input type="date" value={to} min={from || undefined} onChange={event => setTo(event.target.value)} required /></label>
           </div>
           <small>Includes customers with a phone number who checked in during these dates.</small>
-          <button type="submit" className={buttonStyle} disabled={downloading}>
-            {downloading ? "Preparing Excel…" : "Download Excel"}
-          </button>
+          <div className={styles.customerExportActions}>
+            <button type="submit" value="xlsx" className={buttonStyle} disabled={downloading !== null}>
+              {downloading === "xlsx" ? "Preparing Excel…" : "Download Excel"}
+            </button>
+            <button type="submit" value="pdf" className={styles.actionBtn} disabled={downloading !== null}>
+              {downloading === "pdf" ? "Preparing PDF…" : "Download PDF"}
+            </button>
+          </div>
           {error && <div className={styles.customerExportError} role="alert">{error}</div>}
         </form>
       )}

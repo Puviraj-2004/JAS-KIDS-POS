@@ -2,6 +2,7 @@ import { CheckInStatus, Role } from "@prisma/client";
 import ExcelJS from "exceljs";
 import { NextResponse } from "next/server";
 import { getCurrentStaff } from "@/lib/auth";
+import { buildCustomerReportPdf } from "@/lib/customer-report-pdf";
 import { formatSriLankaDateTime, parseDateOnly, sriLankaDateBoundary } from "@/lib/date";
 import { prisma } from "@/lib/prisma";
 
@@ -28,6 +29,28 @@ type CustomerRow = {
   bookingCount: number;
 };
 
+const columns = [
+  { header: "Customer Name", width: 30 },
+  { header: "Phone Number", width: 22, style: { numFmt: "@" } },
+  { header: "Branch(es)", width: 36 },
+  { header: "Last Check-in", width: 26 },
+  { header: "Bookings in Selected Period", width: 30 },
+];
+
+type ExportRow = [string, string, string, string, number];
+
+async function buildExcelReport(rows: ExportRow[]) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Customers", { views: [{ state: "frozen", ySplit: 1 }] });
+  sheet.columns = columns;
+  sheet.autoFilter = "A1:E1";
+  const header = sheet.getRow(1);
+  header.font = { bold: true, color: { argb: "FFFFFFFF" } };
+  header.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF087454" } };
+  sheet.addRows(rows);
+  return workbook.xlsx.writeBuffer();
+}
+
 export async function GET(request: Request) {
   const staff = await getCurrentStaff(request);
   if (!staff) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
@@ -36,6 +59,10 @@ export async function GET(request: Request) {
   }
 
   const params = new URL(request.url).searchParams;
+  const format = params.get("format") ?? "xlsx";
+  if (format !== "xlsx" && format !== "pdf") {
+    return NextResponse.json({ error: "Select Excel or PDF." }, { status: 400 });
+  }
   const requestedBranch = params.get("branch_id");
   const branchId = staff.role === Role.SUPER_ADMIN ? requestedBranch : staff.branch_id;
   if (staff.role === Role.BRANCH_ADMIN && requestedBranch !== null && requestedBranch !== branchId) {
@@ -92,34 +119,23 @@ export async function GET(request: Request) {
       }
     }
 
-    const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet("Customers", { views: [{ state: "frozen", ySplit: 1 }] });
-    sheet.columns = [
-      { header: "Customer Name", width: 30 },
-      { header: "Phone Number", width: 22, style: { numFmt: "@" } },
-      { header: "Branch(es)", width: 36 },
-      { header: "Last Check-in", width: 26 },
-      { header: "Bookings in Selected Period", width: 30 },
-    ];
-    sheet.autoFilter = "A1:E1";
-    const header = sheet.getRow(1);
-    header.font = { bold: true, color: { argb: "FFFFFFFF" } };
-    header.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF087454" } };
-    customers.forEach(customer => sheet.addRow([
+    const rows = Array.from(customers.values(), (customer): ExportRow => [
       customer.name,
       customer.phone,
       Array.from(customer.branches).sort().join(", "),
       formatSriLankaDateTime(customer.lastCheckIn),
       customer.bookingCount,
-    ]));
+    ]);
 
-    const buffer = await workbook.xlsx.writeBuffer();
+    const buffer = format === "pdf"
+      ? await buildCustomerReportPdf({ headers: columns.map(column => column.header), rows, branch: branch?.name ?? "All Branches", from, to })
+      : await buildExcelReport(rows);
     const branchName = branch?.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
       || (branchId ? "branch" : "all-branches");
-    const filename = "customer-report-" + branchName + "-" + from + "-to-" + to + ".xlsx";
+    const filename = "customer-report-" + branchName + "-" + from + "-to-" + to + "." + format;
     return new NextResponse(new Uint8Array(buffer), {
       headers: {
-        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Type": format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "Content-Disposition": 'attachment; filename="' + filename + '"',
         "Cache-Control": "private, no-store",
       },
