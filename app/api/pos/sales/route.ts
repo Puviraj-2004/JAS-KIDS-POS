@@ -1,4 +1,4 @@
-import { calculatePricing, lineAmount, sumAmounts, moneyAmount } from "@/lib/pricing";
+import { calculatePricing, lineAmount, sumAmounts, moneyAmount, netPaymentAmount } from "@/lib/pricing";
 import { randomBytes } from "crypto";
 import { ItemCategory, PaymentDirection, PaymentMethod, PaymentSource, PaymentStatus, Prisma, Role, SaleStatus, StockMovementType, TransactionType } from "@prisma/client";
 import { NextResponse } from "next/server";
@@ -228,7 +228,7 @@ export async function POST(request: Request) {
         direction: PaymentDirection.INCOME,
         source: PaymentSource.SALE,
         sale_id: created.id,
-        amount: total,
+        amount: netPaymentAmount(total, paymentMethod),
         method: paymentMethod,
         paid_by: staff.id,
       } });

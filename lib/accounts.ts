@@ -1,4 +1,4 @@
-import { BookingType, SaleStatus, StockMovementType } from "@prisma/client";
+import { BookingType, PaymentDirection, PaymentMethod, SaleStatus, StockMovementType } from "@prisma/client";
 import { sriLankaDateBoundary } from "@/lib/date";
 import { prisma } from "@/lib/prisma";
 
@@ -44,12 +44,22 @@ export async function financialData(branchId: string | null, from: Date, to: Dat
   const [checkins, sales, wastage, expenses, purchases] = await Promise.all([
     prisma.checkIn.findMany({
       where: { ...branchWhere, status: "CHECKED_IN", checked_in_at: { gte: from, lte: to } },
-      include: { booking: { select: { booking_type: true, total_price: true, discount: true, external_discount: true } } },
+      include: {
+        booking: { select: { booking_type: true, total_price: true, amount_paid_at_import: true, discount: true, external_discount: true } },
+        payments: { where: { direction: PaymentDirection.INCOME }, select: { amount: true, method: true } },
+      },
       orderBy: { checked_in_at: "asc" },
     }),
     prisma.sale.findMany({
       where: { ...branchWhere, status: SaleStatus.COMPLETED, created_at: { gte: from, lte: to } },
-      select: { total: true, discount: true, created_at: true },
+      select: {
+        total: true,
+        discount: true,
+        payment_method: true,
+        created_at: true,
+        payments: { where: { direction: PaymentDirection.INCOME }, select: { amount: true, method: true } },
+        items: { select: { quantity: true, unit_cost: true } },
+      },
       orderBy: { created_at: "asc" },
     }),
     prisma.stockMovement.findMany({
@@ -72,13 +82,28 @@ export async function financialData(branchId: string | null, from: Date, to: Dat
   const bookingBreakdown = emptyBookingBreakdown();
   for (const checkin of checkins) {
     const key = bookingKey(checkin.booking.booking_type);
-    bookingBreakdown[key].amount += Number(checkin.booking.total_price);
+    const hasCardPayment = checkin.payments.some((payment) => payment.method === PaymentMethod.CARD);
+    const bookingAmount = hasCardPayment
+      ? Number(checkin.booking.amount_paid_at_import) + checkin.payments.reduce((sum, payment) => sum + Number(payment.amount), 0)
+      : Number(checkin.booking.total_price);
+    bookingBreakdown[key].amount += bookingAmount;
     bookingBreakdown[key].count += 1;
   }
 
   const bookingDiscounts = checkins.reduce((sum, checkin) => sum + Number(checkin.booking.discount) + Number(checkin.booking.external_discount), 0);
   const saleDiscounts = sales.reduce((sum, sale) => sum + Number(sale.discount), 0);
-  const cafeRevenue = sales.reduce((sum, sale) => sum + Number(sale.total), 0);
+  const cafeRevenue = sales.reduce((sum, sale) => {
+    const hasCardPayment = sale.payment_method === PaymentMethod.CARD && sale.payments.length > 0;
+    const saleAmount = hasCardPayment
+      ? sale.payments.reduce((paymentSum, payment) => paymentSum + Number(payment.amount), 0)
+      : Number(sale.total);
+    return sum + saleAmount;
+  }, 0);
+  const cafeCostOfGoods = sales.reduce(
+    (sum, sale) => sum + sale.items.reduce((itemSum, item) => itemSum + Number(item.quantity) * Number(item.unit_cost), 0),
+    0,
+  );
+  const cafeProfit = cafeRevenue - cafeCostOfGoods;
   const wastageLoss = wastage.reduce((sum, item) => sum + Number(item.quantity) * Number(item.unit_cost ?? 0), 0);
   const expenseLoss = expenses.reduce((sum, item) => sum + Number(item.amount), 0);
   const supplierPurchaseCost = purchases.reduce((sum, purchase) => sum + Number(purchase.total), 0);
@@ -86,6 +111,7 @@ export async function financialData(branchId: string | null, from: Date, to: Dat
   const birthdayRevenue = bookingBreakdown.online_birthday.amount + bookingBreakdown.walkin_birthday.amount;
   const overallIncome = playhouseRevenue + birthdayRevenue + cafeRevenue + bookingBreakdown.unknown.amount;
   const overallExpenses = wastageLoss + expenseLoss + supplierPurchaseCost;
+  const operatingProfit = playhouseRevenue + birthdayRevenue + bookingBreakdown.unknown.amount + cafeProfit - wastageLoss - expenseLoss;
 
   return {
     summary: {
@@ -96,9 +122,12 @@ export async function financialData(branchId: string | null, from: Date, to: Dat
       overall_income: overallIncome,
       overall_expenses: overallExpenses,
       net_revenue: overallIncome - overallExpenses,
+      operating_profit: operatingProfit,
       playhouse_revenue: playhouseRevenue,
       birthday_revenue: birthdayRevenue,
       cafe_revenue: cafeRevenue,
+      cafe_cost_of_goods: cafeCostOfGoods,
+      cafe_profit: cafeProfit,
       wastage_loss: wastageLoss,
       expense_loss: expenseLoss,
       supplier_purchase_cost: supplierPurchaseCost,

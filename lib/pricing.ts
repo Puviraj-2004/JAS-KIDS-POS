@@ -49,3 +49,12 @@ export function previewPricing(subtotal: number, type: DiscountType, value: stri
 export function discountLabel(type?: string, value?: string | number) {
   return type === "PERCENTAGE" ? `Discount (${Number(value)}%)` : "Discount (LKR)";
 }
+
+export const CARD_FEE_PERCENT = 3;
+
+export function netPaymentAmount(amount: number, method: string): number {
+  if (method !== "CARD" || amount <= 0) return amount;
+  const cents = scaled(amount.toFixed(2), 2);
+  const netCents = (cents * BigInt(100 - CARD_FEE_PERCENT) + BigInt(50)) / BigInt(100);
+  return Number(netCents) / 100;
+}

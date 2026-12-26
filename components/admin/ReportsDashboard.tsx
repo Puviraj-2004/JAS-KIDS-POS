@@ -19,9 +19,12 @@ type Data = {
     overall_income: number;
     overall_expenses: number;
     net_revenue: number;
+    operating_profit: number;
     playhouse_revenue: number;
     birthday_revenue: number;
     cafe_revenue: number;
+    cafe_cost_of_goods: number;
+    cafe_profit: number;
     wastage_loss: number;
     expense_loss: number;
     supplier_purchase_cost: number;
@@ -57,8 +60,8 @@ function SummaryCard({ label, value, tone, icon }: { label: string; value: numbe
   return <div className={`${styles.reportMetric} ${tone ? styles[tone] : ""}`}>{icon}<span>{label}</span><strong>{money.format(value)}</strong></div>;
 }
 
-function AmountRow({ label, amount, count }: { label: string; amount: number; count?: number }) {
-  return <li><span>{label}{typeof count === "number" && <small>{count} record{count === 1 ? "" : "s"}</small>}</span><strong>{money.format(amount)}</strong></li>;
+function AmountRow({ label, amount, count, emphasize }: { label: string; amount: number; count?: number; emphasize?: boolean }) {
+  return <li className={emphasize ? styles.highlightRow : undefined}><span>{label}{typeof count === "number" && <small>{count} record{count === 1 ? "" : "s"}</small>}</span><strong>{money.format(amount)}</strong></li>;
 }
 
 export function ReportsDashboard() {
@@ -154,7 +157,7 @@ export function ReportsDashboard() {
       <section className={styles.reportHero} aria-label="Overall financial summary">
         <SummaryCard label="Overall Income" value={data.summary.overall_income} tone="income" icon={<TrendingUp size={21} aria-hidden="true" />} />
         <SummaryCard label="Overall Expenses" value={data.summary.overall_expenses} tone="expense" icon={<TrendingDown size={21} aria-hidden="true" />} />
-        <SummaryCard label="Net Revenue" value={data.summary.net_revenue} tone="net" icon={<WalletCards size={21} aria-hidden="true" />} />
+        <SummaryCard label="Operating Profit" value={data.summary.operating_profit} tone="net" icon={<WalletCards size={21} aria-hidden="true" />} />
       </section>
 
       <section className={styles.card}>
@@ -164,17 +167,19 @@ export function ReportsDashboard() {
           <AmountRow label="Booking discounts and website benefits" amount={data.summary.booking_discounts} />
           <AmountRow label="Sales discounts" amount={data.summary.sale_discounts} />
           <AmountRow label="Total discounts" amount={data.summary.total_discounts} />
-          <AmountRow label="Net income" amount={data.summary.overall_income} />
+          <AmountRow label="Income after discounts" amount={data.summary.overall_income} emphasize />
         </ul>
-        <p>Older imported bookings may not include their original website discount breakdown.</p>
+        <p className={styles.cardNote}>Older imported bookings may not include their original website discount breakdown.</p>
       </section>
       <div className={styles.reportGrid}>
         <section className={styles.card}>
-          <div className={styles.cardHeader}><div><p>INCOME</p><h2>Revenue summary</h2></div></div>
+          <div className={styles.cardHeader}><div><p>INCOME & PROFIT</p><h2>Revenue & Cafe profit</h2></div></div>
           <ul className={styles.list}>
             <AmountRow label="Playhouse Revenue" amount={data.summary.playhouse_revenue} count={data.booking_breakdown.online_playhouse.count + data.booking_breakdown.walkin_playhouse.count} />
             <AmountRow label="Birthday Revenue" amount={data.summary.birthday_revenue} count={data.booking_breakdown.online_birthday.count + data.booking_breakdown.walkin_birthday.count} />
-            <AmountRow label="Cafe Revenue" amount={data.summary.cafe_revenue} count={data.counts.sales} />
+            <AmountRow label="Cafe Sales Revenue" amount={data.summary.cafe_revenue} count={data.counts.sales} />
+            <AmountRow label="Cafe Item Cost (COGS)" amount={data.summary.cafe_cost_of_goods} />
+            <AmountRow label="Cafe Profit" amount={data.summary.cafe_profit} emphasize />
           </ul>
         </section>
         <section className={styles.card}>

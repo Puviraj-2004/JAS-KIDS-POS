@@ -237,12 +237,15 @@ export async function buildExcelReport(options: {
     ["Total discounts", financial.summary.total_discounts],
     ["Overall income", financial.summary.overall_income],
     ["Overall expenses", financial.summary.overall_expenses],
-    ["Net revenue", financial.summary.net_revenue],
+    ["Operating profit", financial.summary.operating_profit],
+    ["Net cash flow (after purchases)", financial.summary.net_revenue],
   ]);
-  addSection("Revenue", [
+  addSection("Revenue & Cafe profit", [
     ["Playhouse revenue", financial.summary.playhouse_revenue],
     ["Birthday revenue", financial.summary.birthday_revenue],
-    ["Cafe revenue", financial.summary.cafe_revenue],
+    ["Cafe sales revenue", financial.summary.cafe_revenue],
+    ["Cafe item cost (COGS)", financial.summary.cafe_cost_of_goods],
+    ["Cafe profit", financial.summary.cafe_profit],
   ]);
   addSection("Discounts", [
     ["Booking discounts", financial.summary.booking_discounts],
@@ -460,7 +463,7 @@ export async function buildPdfReport(options: {
   const cards = [
     ["INCOME", financial.summary.overall_income],
     ["EXPENSES", financial.summary.overall_expenses],
-    ["NET REVENUE", financial.summary.net_revenue],
+    ["OPERATING PROFIT", financial.summary.operating_profit],
   ] as const;
   const cardGap = 10;
   const cardWidth = (pageWidth - cardGap * 2) / 3;
@@ -479,7 +482,9 @@ export async function buildPdfReport(options: {
     ["Sales discounts", currency(financial.summary.sale_discounts)],
     ["Playhouse revenue", currency(financial.summary.playhouse_revenue)],
     ["Birthday revenue", currency(financial.summary.birthday_revenue)],
-    ["Cafe revenue", currency(financial.summary.cafe_revenue)],
+    ["Cafe sales revenue", currency(financial.summary.cafe_revenue)],
+    ["Cafe item cost (COGS)", currency(financial.summary.cafe_cost_of_goods)],
+    ["Cafe profit", currency(financial.summary.cafe_profit)],
   ], [pageWidth * 0.6, pageWidth * 0.4]);
 
   section("Outgoing and activity");

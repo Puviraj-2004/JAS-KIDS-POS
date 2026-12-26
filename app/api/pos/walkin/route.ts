@@ -1,4 +1,4 @@
-import { calculatePricing, lineAmount, sumAmounts, moneyAmount } from "@/lib/pricing";
+import { calculatePricing, lineAmount, sumAmounts, moneyAmount, netPaymentAmount } from "@/lib/pricing";
 import { randomBytes } from "crypto";
 import { BookingType, Prisma, ItemCategory, PaymentDirection, PaymentMethod, PaymentSource, PaymentStatus, Role, TransactionType } from "@prisma/client";
 import { NextResponse } from "next/server";
@@ -162,7 +162,7 @@ export async function POST(request: Request) {
       }
       const checkin = await transaction.checkIn.create({ data: { booking_id: booking.id, branch_id: staff.branch_id!, checked_in_by: staff.id, amount_collected: total, payment_method: paymentMethod, note } });
       const posTransaction = await transaction.transaction.create({ data: { receipt_no: receiptNo, branch_id: staff.branch_id!, type: TransactionType.WALK_IN, checkin_id: checkin.id, customer_name: contactName, customer_phone: contactPhone, subtotal, discount, discount_type, discount_value, total, amount_received: amountReceived, change_given: change, payment_method: paymentMethod, payment_status: PaymentStatus.PAID, note, staff_id: staff.id } });
-      if (total > 0) await transaction.payment.create({ data: { branch_id: staff.branch_id!, direction: PaymentDirection.INCOME, source: PaymentSource.BOOKING, amount: total, method: paymentMethod, booking_id: booking.id, checkin_id: checkin.id, paid_by: staff.id } });
+      if (total > 0) await transaction.payment.create({ data: { branch_id: staff.branch_id!, direction: PaymentDirection.INCOME, source: PaymentSource.BOOKING, amount: netPaymentAmount(total, paymentMethod), method: paymentMethod, booking_id: booking.id, checkin_id: checkin.id, paid_by: staff.id } });
       await transaction.receipt.create({ data: { transaction_id: posTransaction.id, receipt_no: receiptNo } });
       await transaction.auditLog.create({ data: { staff_id: staff.id, branch_id: staff.branch_id!, action: "WALKIN_BOOKING_CREATED", entity_type: "Booking", entity_id: booking.id, new_value: { reference_no: referenceNo, booking_type: bookingType, subtotal, discount, discount_type, discount_value, total, payment_method: paymentMethod, item_count: bookingItems.length } } });
       return { booking, checkin };

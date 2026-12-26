@@ -2,19 +2,26 @@
 import { DiscountFields } from "@/components/pos/DiscountFields";
 import { previewPricing, discountLabel, lineAmount, sumAmounts, type DiscountType } from "@/lib/pricing";
 
-
-import { ArrowLeft, CalendarDays, CheckCircle2, LoaderCircle, MinusCircle, PackageCheck, Plus, Printer } from "lucide-react";
+import { ArrowLeft, CalendarDays, Check, CheckCircle2, LoaderCircle, MinusCircle, PackageCheck, Phone, Plus, Printer, UserCheck } from "lucide-react";
 import Link from "next/link";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { BookingReceipt } from "@/components/pos/Receipt";
 import { dateInputFromTimestamp, todaySriLanka } from "@/lib/date";
 import styles from "../bookings.module.css";
 
 type BookingType = "WALKIN_PLAYHOUSE" | "WALKIN_BIRTHDAY";
-type PaymentMethod = "CASH" | "CARD" | "UPI" | "ONLINE";
+type PaymentMethod = "CASH" | "CARD" | "ONLINE";
 type ProductOption = { id: string; name: string; item_category: string; selling_price: number };
 type BookingLine = { rowId: string; productId: string };
 type ReceiptItem = { id: string; product_name: string; quantity: number; unit_price: number; line_total: number };
+type CustomerMatch = {
+  parent_name: string;
+  parent_phone: string;
+  child_names: string[];
+  last_child_count: number;
+  total_visits: number;
+  last_visit_date: string;
+};
 type CompletedBooking = {
   reference_no: string;
   receipt_no: string;
@@ -46,6 +53,13 @@ type CompletedBooking = {
   };
 };
 
+const MIN_DURATION_MINUTES = 60;
+const PAYMENT_METHODS: Array<{ value: PaymentMethod; label: string }> = [
+  { value: "CASH", label: "Cash" },
+  { value: "CARD", label: "Card" },
+  { value: "ONLINE", label: "Online" },
+];
+
 const money = new Intl.NumberFormat("en-LK", { style: "currency", currency: "LKR" });
 
 function rowId() {
@@ -59,7 +73,19 @@ function categoryLabel(value: string) {
 function durationMinutes(start: string, end: string) {
   const [startHour, startMinute] = start.split(":").map(Number);
   const [endHour, endMinute] = end.split(":").map(Number);
-  return Math.max(0, endHour * 60 + endMinute - (startHour * 60 + startMinute));
+  if (Number.isNaN(startHour) || Number.isNaN(startMinute) || Number.isNaN(endHour) || Number.isNaN(endMinute)) {
+    return 0;
+  }
+  return endHour * 60 + endMinute - (startHour * 60 + startMinute);
+}
+
+function addMinutesToTime(time: string, minutesToAdd: number) {
+  const [hour, minute] = time.split(":").map(Number);
+  if (Number.isNaN(hour) || Number.isNaN(minute)) return time;
+  const totalMinutes = Math.min(23 * 60 + 59, hour * 60 + minute + minutesToAdd);
+  const nextHour = Math.floor(totalMinutes / 60);
+  const nextMinute = totalMinutes % 60;
+  return `${String(nextHour).padStart(2, "0")}:${String(nextMinute).padStart(2, "0")}`;
 }
 
 function today() {
@@ -80,7 +106,7 @@ function timeInputValue(value: Date) {
 function nextWalkInSchedule() {
   const interval = 5 * 60_000;
   const start = new Date(Math.ceil(Date.now() / interval) * interval);
-  const end = new Date(start.getTime() + 60 * 60_000);
+  const end = new Date(start.getTime() + MIN_DURATION_MINUTES * 60_000);
   return { bookingDate: dateInputFromTimestamp(start), startTime: timeInputValue(start), endTime: timeInputValue(end) };
 }
 
@@ -104,8 +130,22 @@ export default function NewBookingPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [completed, setCompleted] = useState<CompletedBooking | null>(null);
-  const [childNames, setChildNames] = useState<string[]>([]);
-  const [childModalOpen, setChildModalOpen] = useState(false);
+  const [childNames, setChildNames] = useState<string[]>([""]);
+
+  // Mobile lookup state
+  const [lookupStatus, setLookupStatus] = useState<"idle" | "loading" | "found" | "not_found">("idle");
+  const [matchedCustomer, setMatchedCustomer] = useState<CustomerMatch | null>(null);
+  const phoneInputRef = useRef<HTMLInputElement>(null);
+
+  const activeChildCount = bookingType === "WALKIN_BIRTHDAY" ? 1 : Math.max(1, Math.floor(Number(childCount) || 1));
+
+  // Keep inline child name inputs synced with childCount
+  useEffect(() => {
+    setChildNames((current) => {
+      if (current.length === activeChildCount) return current;
+      return Array.from({ length: activeChildCount }, (_, index) => current[index] ?? "");
+    });
+  }, [activeChildCount]);
 
   function applyDefaultSchedule() {
     const schedule = nextWalkInSchedule();
@@ -136,6 +176,59 @@ export default function NewBookingPage() {
     return () => { mounted = false; };
   }, [bookingType]);
 
+  // Debounced mobile number lookup (zero lag, AbortController cancels stale requests)
+  useEffect(() => {
+    const digits = contactPhone.replace(/\D/g, "");
+    if (digits.length < 7) {
+      setLookupStatus("idle");
+      setMatchedCustomer(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setLookupStatus("loading");
+      try {
+        const response = await fetch(`/api/pos/customers/lookup?phone=${encodeURIComponent(contactPhone.trim())}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (!response.ok) {
+          setLookupStatus("idle");
+          return;
+        }
+        const data = await response.json();
+        if (data.found && data.customer) {
+          const customer: CustomerMatch = data.customer;
+          setMatchedCustomer(customer);
+          setLookupStatus("found");
+          if (customer.parent_name) {
+            setContactName(customer.parent_name);
+          }
+          if (customer.child_names.length > 0) {
+            const targetCount = bookingType === "WALKIN_BIRTHDAY" ? 1 : Math.max(1, customer.last_child_count || customer.child_names.length);
+            if (bookingType !== "WALKIN_BIRTHDAY") {
+              setChildCount(String(targetCount));
+            }
+            setChildNames(Array.from({ length: targetCount }, (_, index) => customer.child_names[index] ?? ""));
+          }
+        } else {
+          setMatchedCustomer(null);
+          setLookupStatus("not_found");
+        }
+      } catch (caught) {
+        if ((caught as Error)?.name !== "AbortError") {
+          setLookupStatus("idle");
+        }
+      }
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [contactPhone, bookingType]);
+
   const filteredProducts = useMemo(() => {
     if (bookingType === "WALKIN_BIRTHDAY") {
       return products.filter((product) => ["BIRTHDAY_PACKAGE", "SERVICE_ITEM", "OTHER_PACKAGE"].includes(product.item_category));
@@ -152,9 +245,11 @@ export default function NewBookingPage() {
   const subtotal = sumAmounts(pricedLines.map(line => line.lineTotal));
   const pricing = previewPricing(subtotal, discountType, discount);
   const total = pricing.total;
-  useEffect(() => { setCheckoutKey(crypto.randomUUID()); }, [lines, discountType, discount, amountReceived, paymentMethod, bookingType, childCount, bookingDate, startTime, endTime, contactName, contactPhone, note]);
+  useEffect(() => { setCheckoutKey(crypto.randomUUID()); }, [lines, discountType, discount, amountReceived, paymentMethod, bookingType, childCount, bookingDate, startTime, endTime, contactName, contactPhone, note, childNames]);
   const received = Number(amountReceived || 0);
   const change = Math.max(0, Math.round((received - total) * 100) / 100);
+  const currentDuration = durationMinutes(startTime, endTime);
+  const durationInvalid = Boolean(startTime && endTime && currentDuration < MIN_DURATION_MINUTES);
 
   useEffect(() => {
     setLines([{ rowId: rowId(), productId: "" }]);
@@ -164,6 +259,16 @@ export default function NewBookingPage() {
   useEffect(() => {
     setAmountReceived(String(total));
   }, [total]);
+
+  function handleStartTimeChange(nextStart: string) {
+    setStartTime(nextStart);
+    if (nextStart) {
+      const nextDuration = durationMinutes(nextStart, endTime);
+      if (!endTime || nextDuration < MIN_DURATION_MINUTES) {
+        setEndTime(addMinutesToTime(nextStart, MIN_DURATION_MINUTES));
+      }
+    }
+  }
 
   function updateLine(index: number, nextLine: Partial<BookingLine>) {
     setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, ...nextLine } : line));
@@ -177,23 +282,51 @@ export default function NewBookingPage() {
     setLines((current) => current.length === 1 ? current : current.filter((_, lineIndex) => lineIndex !== index));
   }
 
-  function openChildDetails(event: FormEvent<HTMLFormElement>) {
+  function updateChildName(index: number, value: string) {
+    setChildNames((current) => current.map((item, itemIndex) => (itemIndex === index ? value : item)));
+  }
+
+  function addChildSlot() {
+    if (bookingType === "WALKIN_BIRTHDAY") return;
+    const nextCount = activeChildCount + 1;
+    setChildCount(String(nextCount));
+  }
+
+  function removeChildSlot(index: number) {
+    if (activeChildCount <= 1 || bookingType === "WALKIN_BIRTHDAY") return;
+    const nextNames = childNames.filter((_, itemIndex) => itemIndex !== index);
+    setChildNames(nextNames);
+    setChildCount(String(nextNames.length));
+  }
+
+  function applySavedChildChip(name: string) {
+    const existsIndex = childNames.findIndex((item) => item.trim().toLowerCase() === name.trim().toLowerCase());
+    if (existsIndex >= 0) return;
+    const emptyIndex = childNames.findIndex((item) => !item.trim());
+    if (emptyIndex >= 0) {
+      updateChildName(emptyIndex, name);
+    } else if (bookingType !== "WALKIN_BIRTHDAY") {
+      const nextNames = [...childNames, name];
+      setChildNames(nextNames);
+      setChildCount(String(nextNames.length));
+    } else {
+      updateChildName(0, name);
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
     if (pricing.error) { setError(pricing.error); return; }
+    if (durationMinutes(startTime, endTime) < MIN_DURATION_MINUTES) {
+      setError("Minimum booking duration is 1 hour (60 minutes).");
+      return;
+    }
     const selectedItems = pricedLines.filter((line) => line.product && line.quantity > 0).map((line) => ({ product_id: line.product!.id, quantity: line.quantity }));
     if (selectedItems.length === 0) {
       setError("Add at least one package, service, or item.");
       return;
     }
-    const count = bookingType === "WALKIN_BIRTHDAY" ? 1 : Math.max(1, Math.floor(Number(childCount) || 1));
-    setChildNames((current) => Array.from({ length: count }, (_, index) => current[index] ?? ""));
-    setChildModalOpen(true);
-  }
-
-  async function submitBooking(namesToSave = childNames) {
-    if (saving) return;
-    const selectedItems = pricedLines.filter((line) => line.product && line.quantity > 0).map((line) => ({ product_id: line.product!.id, quantity: line.quantity }));
     setSaving(true);
     setError("");
     setCompleted(null);
@@ -205,7 +338,7 @@ export default function NewBookingPage() {
           discount_type: discountType, discount_value: discount, idempotency_key: checkoutKey,
           booking_type: bookingType,
           items: selectedItems,
-          child_count: Number(childCount),
+          child_count: activeChildCount,
           booking_date: bookingDate,
           start_time: startTime,
           end_time: endTime,
@@ -214,7 +347,7 @@ export default function NewBookingPage() {
           payment_method: paymentMethod,
           amount_received: Number(amountReceived),
           note,
-          child_names: namesToSave.map((name) => name.trim()).filter(Boolean),
+          child_names: childNames.map((name) => name.trim()).filter(Boolean),
         }),
       });
       const data = await response.json();
@@ -223,7 +356,6 @@ export default function NewBookingPage() {
         return;
       }
       if (data.duplicate) { window.location.assign(`/pos/bookings/${data.booking_id}`); return; }
-      setChildModalOpen(false);
       setCompleted(data);
     } catch {
       setError("Booking could not be completed. Check the connection and try again.");
@@ -239,12 +371,14 @@ export default function NewBookingPage() {
     applyDefaultSchedule();
     setContactName("");
     setContactPhone("");
+    setMatchedCustomer(null);
+    setLookupStatus("idle");
     setAmountReceived(""); setDiscount("0"); setDiscountType("NONE");
     setNote("");
     setPaymentMethod("CASH");
-    setChildNames([]);
-    setChildModalOpen(false);
+    setChildNames([""]);
     setError("");
+    setTimeout(() => phoneInputRef.current?.focus(), 0);
   }
 
   return (
@@ -258,7 +392,7 @@ export default function NewBookingPage() {
           <div>
             <p>COUNTER BOOKING</p>
             <h1>New walk-in booking</h1>
-            <span>Add multiple packages, services, or items, then collect payment and print.</span>
+            <span>Select booking type, enter mobile number to auto-fill customer details, choose packages, and collect payment.</span>
           </div>
         </header>
 
@@ -290,114 +424,260 @@ export default function NewBookingPage() {
             </div>
           </section>
         ) : (
-          <form className={styles.bookingForm} onSubmit={openChildDetails}>
+          <form className={styles.bookingForm} onSubmit={handleSubmit}>
             <section className={styles.typePicker} aria-label="Booking type">
               <button type="button" aria-pressed={bookingType === "WALKIN_PLAYHOUSE"} onClick={() => setBookingType("WALKIN_PLAYHOUSE")}>
-                <PackageCheck size={22} aria-hidden="true" />
+                <div className={styles.typeCardTop}>
+                  <span className={styles.typeIcon}><PackageCheck size={20} aria-hidden="true" /></span>
+                  {bookingType === "WALKIN_PLAYHOUSE" && (
+                    <span className={styles.typeSelectedPill}><Check size={14} aria-hidden="true" />Selected</span>
+                  )}
+                </div>
                 <strong>Walk-in Playhouse</strong>
                 <span>Counter playhouse booking</span>
               </button>
               <button type="button" aria-pressed={bookingType === "WALKIN_BIRTHDAY"} onClick={() => setBookingType("WALKIN_BIRTHDAY")}>
-                <CalendarDays size={22} aria-hidden="true" />
+                <div className={styles.typeCardTop}>
+                  <span className={styles.typeIcon}><CalendarDays size={20} aria-hidden="true" /></span>
+                  {bookingType === "WALKIN_BIRTHDAY" && (
+                    <span className={styles.typeSelectedPill}><Check size={14} aria-hidden="true" />Selected</span>
+                  )}
+                </div>
                 <strong>Walk-in Birthday</strong>
                 <span>Birthday items, hall, services, and packages</span>
               </button>
             </section>
 
-            <section className={styles.formCard}>
-              <div className={styles.cardHeader}>
-                <div>
-                  <p>BOOKING ITEMS</p>
-                  <h2>Add packages, services, or items</h2>
+            <div className={styles.formColumn}>
+              <section className={styles.formCard}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <p>CUSTOMER & SCHEDULE</p>
+                    <h2>{bookingType === "WALKIN_BIRTHDAY" ? "Birthday booking details" : "Playhouse booking details"}</h2>
+                  </div>
                 </div>
-                <button type="button" className={styles.smallAction} onClick={addLine}><Plus size={16} aria-hidden="true" />Add item</button>
-              </div>
-              <div className={styles.bookingItems}>
-                {lines.map((line, index) => {
-                  const selectedProduct = productMap.get(line.productId);
-                  return (
-                    <div className={styles.bookingItemRow} key={line.rowId}>
-                      <label>
-                        <span>Item</span>
-                        <select required value={line.productId} onChange={(event) => updateLine(index, { productId: event.target.value })} disabled={loadingOptions}>
-                          <option value="">{loadingOptions ? "Loading..." : "Select item"}</option>
-                          {filteredProducts.map((product) => <option key={product.id} value={product.id}>{product.name} · {categoryLabel(product.item_category)} · {money.format(product.selling_price)}</option>)}
-                        </select>
-                      </label>
-                      <div className={styles.lineTotal}>
-                        <span>Line total</span>
-                        <strong>{money.format(selectedProduct ? selectedProduct.selling_price : 0)}</strong>
-                      </div>
-                      <button type="button" className={styles.iconAction} disabled={lines.length === 1} onClick={() => removeLine(index)} aria-label="Remove item">
-                        <MinusCircle size={20} aria-hidden="true" />
-                      </button>
+                <div className={styles.formGrid}>
+                  <label>
+                    <span>Mobile number</span>
+                    <div className={styles.inputWithIcon}>
+                      <Phone size={16} aria-hidden="true" />
+                      <input
+                        ref={phoneInputRef}
+                        type="tel"
+                        autoFocus
+                        value={contactPhone}
+                        onChange={(event) => setContactPhone(event.target.value)}
+                        placeholder="e.g. 077 123 4567"
+                        autoComplete="off"
+                      />
                     </div>
-                  );
-                })}
-              </div>
-            </section>
+                  </label>
+                  <label>
+                    <span>Customer name</span>
+                    <input
+                      value={contactName}
+                      onChange={(event) => setContactName(event.target.value)}
+                      placeholder="Auto-fills or type name"
+                    />
+                  </label>
 
-            <section className={styles.formCard}>
-              <div className={styles.cardHeader}>
-                <div>
-                  <p>BOOKING DETAILS</p>
-                  <h2>{bookingType === "WALKIN_BIRTHDAY" ? "Birthday booking" : "Playhouse booking"}</h2>
+                  {lookupStatus !== "idle" && (
+                    <div className={`${styles.fullField} ${styles.lookupRow}`} aria-live="polite">
+                      {lookupStatus === "loading" && (
+                        <span className={`${styles.lookupBadge} ${styles.lookupLoading}`}>
+                          <LoaderCircle size={14} className={styles.spinner} aria-hidden="true" />
+                          Checking customer...
+                        </span>
+                      )}
+                      {lookupStatus === "found" && matchedCustomer && (
+                        <span className={`${styles.lookupBadge} ${styles.lookupFound}`}>
+                          <UserCheck size={15} aria-hidden="true" />
+                          Returning customer · {matchedCustomer.total_visits} {matchedCustomer.total_visits === 1 ? "visit" : "visits"}
+                        </span>
+                      )}
+                      {lookupStatus === "not_found" && (
+                        <span className={`${styles.lookupBadge} ${styles.lookupNew}`}>
+                          New customer
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  <label>
+                    <span>Children</span>
+                    <input
+                      type="number"
+                      min="1"
+                      value={bookingType === "WALKIN_BIRTHDAY" ? "1" : childCount}
+                      onChange={(event) => setChildCount(event.target.value)}
+                      disabled={bookingType === "WALKIN_BIRTHDAY"}
+                    />
+                  </label>
+                  <label>
+                    <span>Date</span>
+                    <input required type="date" value={bookingDate} onChange={(event) => setBookingDate(event.target.value)} />
+                  </label>
+                  <label>
+                    <span>Start time</span>
+                    <input
+                      required
+                      type="time"
+                      value={startTime}
+                      onChange={(event) => handleStartTimeChange(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>End time <small>(Min 1 hr)</small></span>
+                    <input
+                      required
+                      type="time"
+                      value={endTime}
+                      onChange={(event) => setEndTime(event.target.value)}
+                      aria-invalid={durationInvalid}
+                    />
+                  </label>
+                  {durationInvalid && (
+                    <p className={`${styles.fullField} ${styles.fieldWarning}`} role="alert">
+                      Minimum booking duration is 1 hour (60 minutes).
+                    </p>
+                  )}
+
+                  <div className={`${styles.fullField} ${styles.inlineChildrenSection}`}>
+                    <div className={styles.inlineChildrenHeader}>
+                      <span>Child names <small>(Optional)</small></span>
+                      {bookingType !== "WALKIN_BIRTHDAY" && (
+                        <button type="button" className={styles.addChildBtn} onClick={addChildSlot}>
+                          <Plus size={14} aria-hidden="true" />Add child
+                        </button>
+                      )}
+                    </div>
+
+                    {matchedCustomer && matchedCustomer.child_names.length > 0 && (
+                      <div className={styles.savedKidsRow}>
+                        <small>Saved kids:</small>
+                        {matchedCustomer.child_names.map((savedName) => {
+                          const isSelected = childNames.some((item) => item.trim().toLowerCase() === savedName.trim().toLowerCase());
+                          return (
+                            <button
+                              key={savedName}
+                              type="button"
+                              className={isSelected ? styles.savedKidChipActive : styles.savedKidChip}
+                              onClick={() => applySavedChildChip(savedName)}
+                            >
+                              {isSelected && <Check size={12} aria-hidden="true" />}
+                              {savedName}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className={styles.inlineChildGrid}>
+                      {childNames.map((name, index) => (
+                        <div className={styles.inlineChildRow} key={index}>
+                          <input
+                            value={name}
+                            onChange={(event) => updateChildName(index, event.target.value)}
+                            placeholder={`Child ${index + 1} name`}
+                            aria-label={`Child ${index + 1} name`}
+                          />
+                          {bookingType !== "WALKIN_BIRTHDAY" && activeChildCount > 1 && (
+                            <button
+                              type="button"
+                              className={styles.iconAction}
+                              onClick={() => removeChildSlot(index)}
+                              aria-label={`Remove child ${index + 1}`}
+                            >
+                              <MinusCircle size={18} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div className={styles.formGrid}>
-                <label>
-                  <span>Children</span>
-                  <input type="number" min="1" value={childCount} onChange={(event) => setChildCount(event.target.value)} disabled={bookingType === "WALKIN_BIRTHDAY"} />
-                </label>
-                <label>
-                  <span>Date</span>
-                  <input required type="date" value={bookingDate} onChange={(event) => setBookingDate(event.target.value)} />
-                </label>
-                <label>
-                  <span>Start time</span>
-                  <input required type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} />
-                </label>
-                <label>
-                  <span>End time</span>
-                  <input required type="time" value={endTime} onChange={(event) => setEndTime(event.target.value)} />
-                </label>
-                <label>
-                  <span>Customer name</span>
-                  <input value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder="Optional" />
-                </label>
-                <label>
-                  <span>Phone</span>
-                  <input type="tel" value={contactPhone} onChange={(event) => setContactPhone(event.target.value)} placeholder="Optional" />
-                </label>
-                <DiscountFields type={discountType} value={discount} subtotal={subtotal} error={pricing.error} disabled={saving} onTypeChange={setDiscountType} onValueChange={setDiscount} />
-                <label>
-                  <span>Payment method</span>
-                  <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)}>
-                    <option value="CASH">Cash</option>
-                    <option value="CARD">Card</option>
-                    <option value="UPI">UPI</option>
-                    <option value="ONLINE">Online</option>
-                  </select>
-                </label>
-                <label>
-                  <span>Amount received</span>
-                  <input required type="number" min={total} step="0.01" value={amountReceived} onChange={(event) => setAmountReceived(event.target.value)} />
-                </label>
-                <label className={styles.fullField}>
-                  <span>Note</span>
-                  <textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Optional note" />
-                </label>
-              </div>
-            </section>
+              </section>
+
+              <section className={styles.formCard}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <p>BOOKING ITEMS</p>
+                    <h2>Add packages, services, or items</h2>
+                  </div>
+                  <button type="button" className={styles.smallAction} onClick={addLine}><Plus size={16} aria-hidden="true" />Add item</button>
+                </div>
+                <div className={styles.bookingItems}>
+                  {lines.map((line, index) => {
+                    const selectedProduct = productMap.get(line.productId);
+                    return (
+                      <div className={styles.bookingItemRow} key={line.rowId}>
+                        <label>
+                          <span>Item</span>
+                          <select required value={line.productId} onChange={(event) => updateLine(index, { productId: event.target.value })} disabled={loadingOptions}>
+                            <option value="">{loadingOptions ? "Loading..." : "Select item"}</option>
+                            {filteredProducts.map((product) => <option key={product.id} value={product.id}>{product.name} · {categoryLabel(product.item_category)} · {money.format(product.selling_price)}</option>)}
+                          </select>
+                        </label>
+                        <div className={styles.lineTotal}>
+                          <span>Line total</span>
+                          <strong>{money.format(selectedProduct ? selectedProduct.selling_price : 0)}</strong>
+                        </div>
+                        <button type="button" className={styles.iconAction} disabled={lines.length === 1} onClick={() => removeLine(index)} aria-label="Remove item">
+                          <MinusCircle size={20} aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className={styles.formCard}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <p>PAYMENT & NOTES</p>
+                    <h2>Discount and payment</h2>
+                  </div>
+                </div>
+                <div className={styles.formGrid}>
+                  <DiscountFields type={discountType} value={discount} subtotal={subtotal} error={pricing.error} disabled={saving} onTypeChange={setDiscountType} onValueChange={setDiscount} />
+                  <div className={styles.paymentMethodField}>
+                    <span>Payment method</span>
+                    <div className={styles.paymentPills} role="group" aria-label="Payment method">
+                      {PAYMENT_METHODS.map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          aria-pressed={paymentMethod === option.value}
+                          onClick={() => setPaymentMethod(option.value)}
+                          disabled={saving}
+                        >
+                          {paymentMethod === option.value && <Check size={14} aria-hidden="true" />}
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <label>
+                    <span>Amount received</span>
+                    <input required type="number" min={total} step="0.01" value={amountReceived} onChange={(event) => setAmountReceived(event.target.value)} />
+                  </label>
+                  <label className={styles.fullField}>
+                    <span>Note</span>
+                    <textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Optional note" />
+                  </label>
+                </div>
+              </section>
+            </div>
 
             <aside className={styles.paymentPreview}>
               <div><span>Items</span><strong>{pricedLines.filter((line) => line.product && line.quantity > 0).length}</strong></div>
+              <div><span>Duration</span><strong>{currentDuration > 0 ? `${currentDuration} min` : "—"}</strong></div>
               <div><span>Subtotal</span><strong>{money.format(subtotal)}</strong></div>
               <div><span>{discountLabel(discountType, discount)}</span><strong>-{money.format(pricing.discount)}</strong></div>
               <div><span>Total</span><strong>{money.format(total)}</strong></div>
               <div><span>Amount received</span><strong>{money.format(received)}</strong></div>
               <div><span>Change</span><strong>{money.format(change)}</strong></div>
-              <button type="submit" disabled={saving || loadingOptions || subtotal <= 0 || Boolean(pricing.error)}>
+              <button type="submit" disabled={saving || loadingOptions || subtotal <= 0 || Boolean(pricing.error) || durationInvalid}>
                 {saving && <LoaderCircle className={styles.spinner} size={18} aria-hidden="true" />}
                 {saving ? "Completing booking..." : "Complete booking"}
               </button>
@@ -405,24 +685,6 @@ export default function NewBookingPage() {
           </form>
         )}
       </div>
-      {childModalOpen && (
-        <div className={styles.modalBackdrop} role="presentation">
-          <section className={styles.childModal} role="dialog" aria-modal="true" aria-labelledby="child-details-title">
-            <div className={styles.modalHeader}>
-              <div><p>OPTIONAL DETAILS</p><h2 id="child-details-title">Child names</h2></div>
-              <button type="button" onClick={() => setChildModalOpen(false)} disabled={saving} aria-label="Close child details">×</button>
-            </div>
-            <p className={styles.modalDescription}>Add names for the children attending this booking, or skip this step.</p>
-            <div className={styles.childFields}>
-              {childNames.map((name, index) => <label key={index}><span>Child {index + 1} name <small>Optional</small></span><input value={name} onChange={(event) => setChildNames((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} placeholder={`Child ${index + 1}`} autoFocus={index === 0} /></label>)}
-            </div>
-            <div className={styles.modalActions}>
-              <button type="button" onClick={() => void submitBooking([])} disabled={saving}>Skip</button>
-              <button type="button" className={styles.primaryButton} onClick={() => void submitBooking()} disabled={saving}>{saving ? "Completing..." : "Continue booking"}</button>
-            </div>
-          </section>
-        </div>
-      )}
       {completed && (
         <BookingReceipt
           receiptNo={completed.receipt_no}

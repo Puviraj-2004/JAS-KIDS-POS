@@ -1,4 +1,4 @@
-import { calculatePricing } from "@/lib/pricing";
+import { calculatePricing, netPaymentAmount } from "@/lib/pricing";
 import {
   BookingType,
   PaymentDirection,
@@ -188,7 +188,7 @@ export async function POST(request: NextRequest) {
             branch_id: booking.branch_id,
             direction: PaymentDirection.INCOME,
             source: PaymentSource.BOOKING,
-            amount: amountCollected,
+            amount: netPaymentAmount(amountCollected, paymentMethod),
             method: paymentMethod,
             booking_id: booking.id,
             checkin_id: checkin.id,
