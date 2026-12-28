@@ -491,15 +491,17 @@ export async function buildPdfReport(options: {
     rows: string[][],
     widths: number[],
     aligns?: Array<"left" | "right" | "center">,
+    totalRow?: string[],
   ) => {
     const headerHeight = 26;
     const fontSize = 9;
     const getAlign = (index: number) => aligns?.[index] ?? (index === 0 ? "left" : "right");
+    const totalWidth = widths.reduce((sum, w) => sum + w, 0);
 
     const drawHeader = () => {
       const y = document.y;
       let x = document.page.margins.left;
-      document.rect(x, y, widths.reduce((sum, w) => sum + w, 0), headerHeight).fill(`#${BRAND}`);
+      document.rect(x, y, totalWidth, headerHeight).fill(`#${BRAND}`);
       headers.forEach((headerText, index) => {
         document
           .fillColor("#FFFFFF")
@@ -511,10 +513,11 @@ export async function buildPdfReport(options: {
       document.y = y + headerHeight;
     };
 
-    const drawDataRow = (values: string[], striped: boolean) => {
-      let rowHeight = 22;
+    const drawDataRow = (values: string[], striped: boolean, isTotal = false) => {
+      const fontName = isTotal ? "Helvetica-Bold" : "Helvetica";
+      let rowHeight = isTotal ? 25 : 22;
       values.forEach((value, index) => {
-        const measured = document.font("Helvetica").fontSize(fontSize).heightOfString(value || " ", { width: Math.max(18, widths[index] - 10) });
+        const measured = document.font(fontName).fontSize(fontSize).heightOfString(value || " ", { width: Math.max(18, widths[index] - 10) });
         if (measured + 12 > rowHeight) rowHeight = Math.ceil(measured + 12);
       });
 
@@ -526,20 +529,31 @@ export async function buildPdfReport(options: {
 
       const y = document.y;
       let x = document.page.margins.left;
-      if (striped) {
-        document.rect(x, y, widths.reduce((sum, w) => sum + w, 0), rowHeight).fill("#F7FAF8");
+      if (isTotal) {
+        document.rect(x, y, totalWidth, rowHeight).fill(`#${LIGHT}`);
+        document
+          .strokeColor(`#${BRAND}`)
+          .lineWidth(1.1)
+          .moveTo(document.page.margins.left, y)
+          .lineTo(document.page.width - document.page.margins.right, y)
+          .stroke();
+      } else if (striped) {
+        document.rect(x, y, totalWidth, rowHeight).fill("#F7FAF8");
       }
       values.forEach((value, index) => {
-        document
-          .fillColor(`#${BRAND_DARK}`)
-          .font("Helvetica")
-          .fontSize(fontSize)
-          .text(value || "-", x + 5, y + 6, { width: widths[index] - 10, align: getAlign(index) });
+        const cellText = isTotal ? value : (value || "-");
+        if (cellText) {
+          document
+            .fillColor(`#${BRAND_DARK}`)
+            .font(fontName)
+            .fontSize(fontSize)
+            .text(cellText, x + 5, y + 6, { width: widths[index] - 10, align: getAlign(index) });
+        }
         x += widths[index];
       });
       document
-        .strokeColor("#E3ECE8")
-        .lineWidth(0.7)
+        .strokeColor(isTotal ? `#${BRAND}` : "#E3ECE8")
+        .lineWidth(isTotal ? 1.1 : 0.7)
         .moveTo(document.page.margins.left, y + rowHeight)
         .lineTo(document.page.width - document.page.margins.right, y + rowHeight)
         .stroke();
@@ -551,6 +565,9 @@ export async function buildPdfReport(options: {
       drawDataRow(["No records for this period", ...headers.slice(1).map(() => "")], false);
     } else {
       rows.forEach((row, idx) => drawDataRow(row, idx % 2 === 1));
+      if (totalRow) {
+        drawDataRow(totalRow, false, true);
+      }
     }
   };
 
@@ -639,6 +656,10 @@ export async function buildPdfReport(options: {
   );
 
   // --- Each Detail Table Starts on a New Page ---
+  const bookingsDiscTotal = financial.detailed_bookings.reduce((sum, b) => sum + b.discount, 0);
+  const bookingsCounterTotal = financial.detailed_bookings.reduce((sum, b) => sum + b.paid_in_counter, 0);
+  const bookingsBankTotal = financial.detailed_bookings.reduce((sum, b) => sum + b.bank_transfer, 0);
+
   section(`Bookings Summary (${financial.detailed_bookings.length})`, true);
   table(
     ["Ref No", "Type", "Name", "Phone", "Add-on Items", "Disc.", "Counter", "Bank"],
@@ -654,7 +675,23 @@ export async function buildPdfReport(options: {
     ]),
     [pageWidth * 0.14, pageWidth * 0.09, pageWidth * 0.13, pageWidth * 0.12, pageWidth * 0.22, pageWidth * 0.08, pageWidth * 0.11, pageWidth * 0.11],
     ["left", "left", "left", "left", "left", "right", "right", "right"],
+    [
+      "TOTAL",
+      `${financial.detailed_bookings.length}`,
+      "",
+      "",
+      "",
+      shortMoney(bookingsDiscTotal),
+      shortMoney(bookingsCounterTotal),
+      shortMoney(bookingsBankTotal),
+    ],
   );
+
+  const salesAmountTotal = financial.detailed_sales.reduce((sum, s) => sum + s.sales_amount, 0);
+  const salesCostTotal = financial.detailed_sales.reduce((sum, s) => sum + s.cost, 0);
+  const salesProfitTotal = financial.detailed_sales.reduce((sum, s) => sum + s.profit, 0);
+  const salesCounterTotal = financial.detailed_sales.reduce((sum, s) => sum + s.paid_in_counter, 0);
+  const salesBankTotal = financial.detailed_sales.reduce((sum, s) => sum + s.bank_transfer, 0);
 
   section(`Cafe & Item Sales (${financial.detailed_sales.length})`, true);
   table(
@@ -670,9 +707,21 @@ export async function buildPdfReport(options: {
     ]),
     [pageWidth * 0.15, pageWidth * 0.29, pageWidth * 0.11, pageWidth * 0.11, pageWidth * 0.11, pageWidth * 0.115, pageWidth * 0.115],
     ["left", "left", "right", "right", "right", "right", "right"],
+    [
+      "TOTAL",
+      `${financial.detailed_sales.length} sales`,
+      shortMoney(salesAmountTotal),
+      shortMoney(salesCostTotal),
+      shortMoney(salesProfitTotal),
+      shortMoney(salesCounterTotal),
+      shortMoney(salesBankTotal),
+    ],
   );
 
   if (financial.detailed_expenses.length > 0) {
+    const expCounterTotal = financial.detailed_expenses.reduce((sum, e) => sum + e.paid_in_counter, 0);
+    const expBankTotal = financial.detailed_expenses.reduce((sum, e) => sum + e.bank_transfer, 0);
+
     section(`Branch Expenses (${financial.detailed_expenses.length})`, true);
     table(
       ["Expense", "Description", "Counter", "Bank"],
@@ -684,18 +733,28 @@ export async function buildPdfReport(options: {
       ]),
       [pageWidth * 0.22, pageWidth * 0.48, pageWidth * 0.15, pageWidth * 0.15],
       ["left", "left", "right", "right"],
+      [
+        "TOTAL",
+        `${financial.detailed_expenses.length} expenses`,
+        shortMoney(expCounterTotal),
+        shortMoney(expBankTotal),
+      ],
     );
   }
+
+  const totalItemsQty = financial.items_sold_summary.reduce((sum, item) => sum + item.quantity, 0);
+  const formatTotalQty = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, "");
 
   section("Items Sold Summary (Bookings + Sales)", true);
   table(
     ["Item Name", "Total Qty"],
     financial.items_sold_summary.map(item => [
       pdfSafe(item.name),
-      Number.isInteger(item.quantity) ? String(item.quantity) : item.quantity.toFixed(2).replace(/\.?0+$/, ""),
+      formatTotalQty(item.quantity),
     ]),
     [pageWidth * 0.72, pageWidth * 0.28],
     ["left", "right"],
+    ["TOTAL ITEMS SOLD", formatTotalQty(totalItemsQty)],
   );
 
   const range = document.bufferedPageRange();
