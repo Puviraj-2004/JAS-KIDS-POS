@@ -59,21 +59,27 @@ export async function GET(request: Request) {
     return new NextResponse(csv, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${exportFilename(branchName, from, to, "csv")}"`, "Cache-Control": "private, no-store" } });
   }
   if (format === "xlsx" || format === "pdf") {
-    const exportData = await reportExportData(branchId, from, to);
-    const mode: "day" | "month" = url.searchParams.get("mode") === "month" ? "month" : "day";
-    const options = { data: exportData, financial: data, branchName, from, to, mode };
-    const buffer = format === "xlsx" ? await buildExcelReport(options) : await buildPdfReport(options);
-    const contentType = format === "xlsx"
-      ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-      : "application/pdf";
-    return new NextResponse(new Uint8Array(buffer), {
-      headers: {
-        "Content-Type": contentType,
-        "Content-Disposition": `attachment; filename="${exportFilename(branchName, from, to, format)}"`,
-        "Content-Length": String(buffer.length),
-        "Cache-Control": "private, no-store",
-      },
-    });
+    try {
+      const exportData = await reportExportData(branchId, from, to);
+      const mode: "day" | "month" = url.searchParams.get("mode") === "month" ? "month" : "day";
+      const options = { data: exportData, financial: data, branchName, from, to, mode };
+      const buffer = format === "xlsx" ? await buildExcelReport(options) : await buildPdfReport(options);
+      const contentType = format === "xlsx"
+        ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        : "application/pdf";
+      return new NextResponse(new Uint8Array(buffer), {
+        headers: {
+          "Content-Type": contentType,
+          "Content-Disposition": `attachment; filename="${exportFilename(branchName, from, to, format)}"`,
+          "Content-Length": String(buffer.length),
+          "Cache-Control": "private, no-store",
+        },
+      });
+    } catch (error) {
+      console.error("Report export failed:", error);
+      const message = error instanceof Error ? error.message : "Export could not be generated";
+      return NextResponse.json({ error: message }, { status: 500 });
+    }
   }
   return NextResponse.json({ success: true, can_select_branch: staff.role === Role.SUPER_ADMIN, branches, selected_branch_id: branchId, from, to, ...data });
 }
