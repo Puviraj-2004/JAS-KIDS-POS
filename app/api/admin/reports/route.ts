@@ -40,10 +40,11 @@ export async function GET(request: Request) {
       ["Booking discounts", data.summary.booking_discounts.toFixed(2)],
       ["Sales discounts", data.summary.sale_discounts.toFixed(2)],
       ["Total discounts", data.summary.total_discounts.toFixed(2)],
-      ["Overall income", data.summary.overall_income.toFixed(2)],
-      ["Overall expenses", data.summary.overall_expenses.toFixed(2)],
-      ["Net revenue", data.summary.net_revenue.toFixed(2)],
+      ["Overall income (with Cafe profit)", data.summary.overall_income.toFixed(2)],
+      ["Overall expenses (Expenses + Wastage)", data.summary.overall_expenses.toFixed(2)],
       ["Operating profit", data.summary.operating_profit.toFixed(2)],
+      ["Hand-over cash (Counter drawer)", data.summary.hand_over_cash.toFixed(2)],
+      ["Bank transfer (Online + Card net)", data.summary.bank_transfer_total.toFixed(2)],
       ["Playhouse revenue", data.summary.playhouse_revenue.toFixed(2)],
       ["Birthday revenue", data.summary.birthday_revenue.toFixed(2)],
       ["Cafe sales revenue", data.summary.cafe_revenue.toFixed(2)],
@@ -51,14 +52,16 @@ export async function GET(request: Request) {
       ["Cafe profit", data.summary.cafe_profit.toFixed(2)],
       ["Wastage loss", data.summary.wastage_loss.toFixed(2)],
       ["Expense loss", data.summary.expense_loss.toFixed(2)],
-      ["Supplier purchase cost", data.summary.supplier_purchase_cost.toFixed(2)],
+      ["Supplier cash paid", data.summary.supplier_cash_paid.toFixed(2)],
+      ["Supplier purchase cost (total)", data.summary.supplier_purchase_cost.toFixed(2)],
     ];
     const csv = summary.map(row => row.map(csvCell).join(",")).join("\r\n");
     return new NextResponse(csv, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${exportFilename(branchName, from, to, "csv")}"`, "Cache-Control": "private, no-store" } });
   }
   if (format === "xlsx" || format === "pdf") {
     const exportData = await reportExportData(branchId, from, to);
-    const options = { data: exportData, financial: data, branchName, from, to };
+    const mode: "day" | "month" = url.searchParams.get("mode") === "month" ? "month" : "day";
+    const options = { data: exportData, financial: data, branchName, from, to, mode };
     const buffer = format === "xlsx" ? await buildExcelReport(options) : await buildPdfReport(options);
     const contentType = format === "xlsx"
       ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

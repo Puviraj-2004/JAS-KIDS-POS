@@ -1,12 +1,45 @@
 "use client";
 
-import { Download, FileSpreadsheet, FileText, LoaderCircle, TrendingDown, TrendingUp, WalletCards } from "lucide-react";
+import { Banknote, FileSpreadsheet, FileText, Landmark, LoaderCircle, TrendingUp, WalletCards } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import styles from "./Financial.module.css";
 import { todaySriLanka } from "@/lib/date";
 
 type Branch = { id: string; name: string };
 type MoneyCount = { amount: number; count: number };
+type DetailedBooking = {
+  reference_no: string;
+  category: string;
+  parent_name: string;
+  parent_phone: string;
+  addon_items: string;
+  discount: number;
+  paid_in_counter: number;
+  bank_transfer: number;
+  total: number;
+};
+type DetailedSale = {
+  sale_no: string;
+  products: string;
+  sales_amount: number;
+  cost: number;
+  profit: number;
+  paid_in_counter: number;
+  bank_transfer: number;
+};
+type DetailedExpense = {
+  expense_type: string;
+  description: string;
+  amount: number;
+  payment_method: string;
+  paid_in_counter: number;
+  bank_transfer: number;
+};
+type ItemSoldSummary = {
+  name: string;
+  quantity: number;
+};
+
 type Data = {
   can_select_branch: boolean;
   branches: Branch[];
@@ -28,6 +61,14 @@ type Data = {
     wastage_loss: number;
     expense_loss: number;
     supplier_purchase_cost: number;
+    cash_in: number;
+    cash_out: number;
+    supplier_cash_paid: number;
+    supplier_bank_paid: number;
+    expense_cash_paid: number;
+    expense_bank_paid: number;
+    hand_over_cash: number;
+    bank_transfer_total: number;
   };
   booking_breakdown: {
     online_playhouse: MoneyCount;
@@ -36,6 +77,10 @@ type Data = {
     walkin_birthday: MoneyCount;
     unknown: MoneyCount;
   };
+  detailed_bookings: DetailedBooking[];
+  detailed_sales: DetailedSale[];
+  detailed_expenses: DetailedExpense[];
+  items_sold_summary: ItemSoldSummary[];
   counts: {
     bookings: number;
     sales: number;
@@ -56,12 +101,31 @@ function monthRange(month: string) {
   return { from, to: `${month}-${String(lastDay).padStart(2, "0")}` };
 }
 
-function SummaryCard({ label, value, tone, icon }: { label: string; value: number; tone?: "income" | "expense" | "net"; icon: React.ReactNode }) {
-  return <div className={`${styles.reportMetric} ${tone ? styles[tone] : ""}`}>{icon}<span>{label}</span><strong>{money.format(value)}</strong></div>;
+function formatQty(value: number) {
+  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, "");
+}
+
+function SummaryCard({ label, value, sub, tone, icon }: { label: string; value: number; sub?: string; tone?: "income" | "expense" | "net"; icon: React.ReactNode }) {
+  return (
+    <div className={`${styles.reportMetric} ${tone ? styles[tone] : ""}`}>
+      {icon}
+      <span>{label}</span>
+      <strong>{money.format(value)}</strong>
+      {sub && <small className={styles.metricSub}>{sub}</small>}
+    </div>
+  );
 }
 
 function AmountRow({ label, amount, count, emphasize }: { label: string; amount: number; count?: number; emphasize?: boolean }) {
-  return <li className={emphasize ? styles.highlightRow : undefined}><span>{label}{typeof count === "number" && <small>{count} record{count === 1 ? "" : "s"}</small>}</span><strong>{money.format(amount)}</strong></li>;
+  return (
+    <li className={emphasize ? styles.highlightRow : undefined}>
+      <span>
+        {label}
+        {typeof count === "number" && <small>{count} record{count === 1 ? "" : "s"}</small>}
+      </span>
+      <strong>{money.format(amount)}</strong>
+    </li>
+  );
 }
 
 export function ReportsDashboard() {
@@ -72,7 +136,7 @@ export function ReportsDashboard() {
   const [month, setMonth] = useState(currentMonth);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [exporting, setExporting] = useState<"xlsx" | "pdf" | "csv" | null>(null);
+  const [exporting, setExporting] = useState<"xlsx" | "pdf" | null>(null);
   const [exportError, setExportError] = useState("");
   const range = useMemo(() => mode === "day" ? { from: day, to: day } : monthRange(month), [day, mode, month]);
   const query = useMemo(() => {
@@ -99,7 +163,7 @@ export function ReportsDashboard() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const downloadReport = useCallback(async (format: "xlsx" | "pdf" | "csv") => {
+  const downloadReport = useCallback(async (format: "xlsx" | "pdf") => {
     setExporting(format);
     setExportError("");
     try {
@@ -127,79 +191,249 @@ export function ReportsDashboard() {
     }
   }, [query]);
 
-  return <div className={styles.layout}>
-    <div className={styles.filters}>
-      {data?.can_select_branch !== false ? <label>Branch<select value={branchId} onChange={event => setBranchId(event.target.value)}><option value="">All branches</option>{data?.branches.map(branch => <option value={branch.id} key={branch.id}>{branch.name}</option>)}</select></label> : <label>Branch<input value={data?.branches[0]?.name ?? "Assigned branch"} readOnly /></label>}
-      <label>Report type<select value={mode} onChange={event => setMode(event.target.value as "day" | "month")}><option value="day">Day-wise</option><option value="month">Month-wise</option></select></label>
-      {mode === "day" ? <label>Date<input type="date" value={day} onChange={event => setDay(event.target.value)} /></label> : <label>Month<input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label>}
-      <div className={styles.exportActions} aria-label="Report downloads">
-        <button className={styles.exportPrimary} type="button" onClick={() => void downloadReport("xlsx")} disabled={exporting !== null || loading}>
-          {exporting === "xlsx" ? <LoaderCircle className={styles.spin} size={17} aria-hidden="true" /> : <FileSpreadsheet size={17} aria-hidden="true" />}
-          {exporting === "xlsx" ? "Preparing Excel…" : "Export Excel"}
-        </button>
-        <button className={styles.export} type="button" onClick={() => void downloadReport("pdf")} disabled={exporting !== null || loading}>
-          {exporting === "pdf" ? <LoaderCircle className={styles.spin} size={17} aria-hidden="true" /> : <FileText size={17} aria-hidden="true" />}
-          {exporting === "pdf" ? "Preparing PDF…" : "Download PDF"}
-        </button>
-        <button className={styles.exportQuiet} type="button" onClick={() => void downloadReport("csv")} disabled={exporting !== null || loading} title="Download the compact summary as CSV">
-          {exporting === "csv" ? <LoaderCircle className={styles.spin} size={17} aria-hidden="true" /> : <Download size={17} aria-hidden="true" />}
-          CSV
-        </button>
+  return (
+    <div className={styles.layout}>
+      <div className={styles.filters}>
+        {data?.can_select_branch !== false ? (
+          <label>
+            Branch
+            <select value={branchId} onChange={event => setBranchId(event.target.value)}>
+              <option value="">All branches</option>
+              {data?.branches.map(branch => <option value={branch.id} key={branch.id}>{branch.name}</option>)}
+            </select>
+          </label>
+        ) : (
+          <label>
+            Branch
+            <input value={data?.branches[0]?.name ?? "Assigned branch"} readOnly />
+          </label>
+        )}
+        <label>
+          Report type
+          <select value={mode} onChange={event => setMode(event.target.value as "day" | "month")}>
+            <option value="day">Day-wise</option>
+            <option value="month">Month-wise</option>
+          </select>
+        </label>
+        {mode === "day" ? (
+          <label>Date<input type="date" value={day} onChange={event => setDay(event.target.value)} /></label>
+        ) : (
+          <label>Month<input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label>
+        )}
+        <div className={styles.exportActions} aria-label="Report downloads">
+          <button className={styles.exportPrimary} type="button" onClick={() => void downloadReport("pdf")} disabled={exporting !== null || loading}>
+            {exporting === "pdf" ? <LoaderCircle className={styles.spin} size={17} aria-hidden="true" /> : <FileText size={17} aria-hidden="true" />}
+            {exporting === "pdf" ? "Preparing PDF…" : "Download PDF"}
+          </button>
+          <button className={styles.export} type="button" onClick={() => void downloadReport("xlsx")} disabled={exporting !== null || loading}>
+            {exporting === "xlsx" ? <LoaderCircle className={styles.spin} size={17} aria-hidden="true" /> : <FileSpreadsheet size={17} aria-hidden="true" />}
+            {exporting === "xlsx" ? "Preparing Excel…" : "Export Excel"}
+          </button>
+        </div>
       </div>
+
+      <p className={styles.exportHelp}>
+        <strong>PDF</strong> includes the full management report (Bookings, Cafe Sales &amp; Profit, Expenses, Cash Hand-Over, and Items Sold Summary). <strong>Excel</strong> includes filterable sheets.
+      </p>
+
+      {error && <p className={styles.error}>{error}</p>}
+      {exportError && <p className={styles.error} role="alert">{exportError}. Check the filters and try the export again.</p>}
+      <span className={styles.srOnly} aria-live="polite">{exporting ? `Preparing ${exporting.toUpperCase()} report` : ""}</span>
+
+      {loading || !data ? (
+        <p className={styles.state}>{error ? "Report unavailable. Adjust the filters or refresh to retry." : "Building report…"}</p>
+      ) : (
+        <>
+          <section className={styles.reportHeroFour} aria-label="Overall financial summary">
+            <SummaryCard
+              label="Overall Income"
+              value={data.summary.overall_income}
+              sub="Playhouse + Birthday + Cafe Profit"
+              tone="income"
+              icon={<TrendingUp size={20} aria-hidden="true" />}
+            />
+            <SummaryCard
+              label="Operating Profit"
+              value={data.summary.operating_profit}
+              sub="After Expenses & Wastage"
+              tone="net"
+              icon={<WalletCards size={20} aria-hidden="true" />}
+            />
+            <SummaryCard
+              label="Hand-Over Cash"
+              value={data.summary.hand_over_cash}
+              sub="Counter Cash In − Cash Out"
+              tone="income"
+              icon={<Banknote size={20} aria-hidden="true" />}
+            />
+            <SummaryCard
+              label="Bank Transfer"
+              value={data.summary.bank_transfer_total}
+              sub="Online + Card (3% net)"
+              icon={<Landmark size={20} aria-hidden="true" />}
+            />
+          </section>
+
+          <div className={styles.reportGrid}>
+            <section className={styles.card}>
+              <div className={styles.cardHeader}><div><p>INCOME &amp; PROFIT</p><h2>Revenue &amp; Cafe profit</h2></div></div>
+              <ul className={styles.list}>
+                <AmountRow label="Playhouse Revenue" amount={data.summary.playhouse_revenue} count={data.booking_breakdown.online_playhouse.count + data.booking_breakdown.walkin_playhouse.count} />
+                <AmountRow label="Birthday Revenue" amount={data.summary.birthday_revenue} count={data.booking_breakdown.online_birthday.count + data.booking_breakdown.walkin_birthday.count} />
+                <AmountRow label="Cafe Sales Revenue" amount={data.summary.cafe_revenue} count={data.counts.sales} />
+                <AmountRow label="Cafe Item Cost (COGS)" amount={data.summary.cafe_cost_of_goods} />
+                <AmountRow label="Cafe Profit (in Income)" amount={data.summary.cafe_profit} emphasize />
+              </ul>
+            </section>
+
+            <section className={styles.card}>
+              <div className={styles.cardHeader}><div><p>CASH DRAWER</p><h2>Hand-over calculation</h2></div></div>
+              <ul className={styles.list}>
+                <AmountRow label="Counter Cash Received" amount={data.summary.cash_in} />
+                <AmountRow label="Cash Expenses Paid" amount={data.summary.expense_cash_paid} />
+                <AmountRow label="Supplier Cash Paid" amount={data.summary.supplier_cash_paid} />
+                <AmountRow label="Hand-Over Cash" amount={data.summary.hand_over_cash} emphasize />
+              </ul>
+            </section>
+
+            <section className={styles.card}>
+              <div className={styles.cardHeader}><div><p>OUTGOING &amp; DISCOUNTS</p><h2>Expenses, wastage &amp; discounts</h2></div></div>
+              <ul className={styles.list}>
+                <AmountRow label="Branch Expenses" amount={data.summary.expense_loss} count={data.counts.expenses} />
+                <AmountRow label="Wastage Loss" amount={data.summary.wastage_loss} count={data.counts.wastage_records} />
+                <AmountRow label="Total Discounts Given" amount={data.summary.total_discounts} />
+                <AmountRow label="Supplier Purchases (Total)" amount={data.summary.supplier_purchase_cost} count={data.counts.supplier_purchases} />
+              </ul>
+            </section>
+          </div>
+
+          <section className={styles.card}>
+            <div className={styles.cardHeader}>
+              <div><p>BOOKINGS</p><h2>Bookings summary ({data.detailed_bookings.length})</h2></div>
+            </div>
+            <div className={styles.tableWrap}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Ref No</th>
+                    <th>Type</th>
+                    <th>Name</th>
+                    <th>Phone</th>
+                    <th>Add-on Items</th>
+                    <th data-numeric>Discount</th>
+                    <th data-numeric>Paid in Counter</th>
+                    <th data-numeric>Bank Transfer</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.detailed_bookings.length === 0 ? (
+                    <tr><td colSpan={8}>No checked-in bookings for this period.</td></tr>
+                  ) : (
+                    data.detailed_bookings.map((booking) => (
+                      <tr key={booking.reference_no}>
+                        <td><strong>{booking.reference_no}</strong></td>
+                        <td>{booking.category}</td>
+                        <td>{booking.parent_name}</td>
+                        <td>{booking.parent_phone}</td>
+                        <td>{booking.addon_items}</td>
+                        <td data-numeric>{money.format(booking.discount)}</td>
+                        <td data-numeric>{money.format(booking.paid_in_counter)}</td>
+                        <td data-numeric>{money.format(booking.bank_transfer)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className={styles.card}>
+            <div className={styles.cardHeader}>
+              <div><p>SALES &amp; PROFIT</p><h2>Cafe &amp; item sales ({data.detailed_sales.length})</h2></div>
+            </div>
+            <div className={styles.tableWrap}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Ref No</th>
+                    <th>Products &amp; Qty</th>
+                    <th data-numeric>Sales</th>
+                    <th data-numeric>Cost (COGS)</th>
+                    <th data-numeric>Profit</th>
+                    <th data-numeric>Paid in Counter</th>
+                    <th data-numeric>Bank Transfer</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.detailed_sales.length === 0 ? (
+                    <tr><td colSpan={7}>No completed sales for this period.</td></tr>
+                  ) : (
+                    data.detailed_sales.map((sale) => (
+                      <tr key={sale.sale_no}>
+                        <td><strong>{sale.sale_no}</strong></td>
+                        <td>{sale.products}</td>
+                        <td data-numeric>{money.format(sale.sales_amount)}</td>
+                        <td data-numeric>{money.format(sale.cost)}</td>
+                        <td data-numeric><strong>{money.format(sale.profit)}</strong></td>
+                        <td data-numeric>{money.format(sale.paid_in_counter)}</td>
+                        <td data-numeric>{money.format(sale.bank_transfer)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {data.detailed_expenses.length > 0 && (
+            <section className={styles.card}>
+              <div className={styles.cardHeader}>
+                <div><p>EXPENSES</p><h2>Branch expenses ({data.detailed_expenses.length})</h2></div>
+              </div>
+              <div className={styles.tableWrap}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Category</th>
+                      <th>Description</th>
+                      <th data-numeric>Paid in Counter</th>
+                      <th data-numeric>Bank Transfer</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.detailed_expenses.map((expense, index) => (
+                      <tr key={`${expense.expense_type}-${index}`}>
+                        <td><strong>{expense.expense_type}</strong></td>
+                        <td>{expense.description}</td>
+                        <td data-numeric>{money.format(expense.paid_in_counter)}</td>
+                        <td data-numeric>{money.format(expense.bank_transfer)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          <section className={styles.card}>
+            <div className={styles.cardHeader}>
+              <div><p>STOCK CHECK SUMMARY</p><h2>Items sold summary (Bookings + Sales)</h2></div>
+            </div>
+            {data.items_sold_summary.length === 0 ? (
+              <p className={styles.cardNote}>No add-on or cafe items sold in this period.</p>
+            ) : (
+              <ul className={styles.list}>
+                {data.items_sold_summary.map((item) => (
+                  <li key={item.name}>
+                    <span>{item.name}</span>
+                    <strong>{formatQty(item.quantity)}</strong>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
     </div>
-
-    <p className={styles.exportHelp}><strong>Excel</strong> includes detailed, filterable transaction sheets. <strong>PDF</strong> is a formatted management summary for printing and sharing.</p>
-
-    {error && <p className={styles.error}>{error}</p>}
-    {exportError && <p className={styles.error} role="alert">{exportError}. Check the filters and try the export again.</p>}
-    <span className={styles.srOnly} aria-live="polite">{exporting ? `Preparing ${exporting.toUpperCase()} report` : ""}</span>
-    {loading || !data ? <p className={styles.state}>{error ? "Report unavailable. Adjust the filters or refresh to retry." : "Building report…"}</p> : <>
-      <section className={styles.reportHero} aria-label="Overall financial summary">
-        <SummaryCard label="Overall Income" value={data.summary.overall_income} tone="income" icon={<TrendingUp size={21} aria-hidden="true" />} />
-        <SummaryCard label="Overall Expenses" value={data.summary.overall_expenses} tone="expense" icon={<TrendingDown size={21} aria-hidden="true" />} />
-        <SummaryCard label="Operating Profit" value={data.summary.operating_profit} tone="net" icon={<WalletCards size={21} aria-hidden="true" />} />
-      </section>
-
-      <section className={styles.card}>
-        <div className={styles.cardHeader}><div><p>DISCOUNTS</p><h2>Pricing breakdown</h2></div></div>
-        <ul className={styles.list}>
-          <AmountRow label="Gross amount (known discounts)" amount={data.summary.gross_amount} />
-          <AmountRow label="Booking discounts and website benefits" amount={data.summary.booking_discounts} />
-          <AmountRow label="Sales discounts" amount={data.summary.sale_discounts} />
-          <AmountRow label="Total discounts" amount={data.summary.total_discounts} />
-          <AmountRow label="Income after discounts" amount={data.summary.overall_income} emphasize />
-        </ul>
-        <p className={styles.cardNote}>Older imported bookings may not include their original website discount breakdown.</p>
-      </section>
-      <div className={styles.reportGrid}>
-        <section className={styles.card}>
-          <div className={styles.cardHeader}><div><p>INCOME & PROFIT</p><h2>Revenue & Cafe profit</h2></div></div>
-          <ul className={styles.list}>
-            <AmountRow label="Playhouse Revenue" amount={data.summary.playhouse_revenue} count={data.booking_breakdown.online_playhouse.count + data.booking_breakdown.walkin_playhouse.count} />
-            <AmountRow label="Birthday Revenue" amount={data.summary.birthday_revenue} count={data.booking_breakdown.online_birthday.count + data.booking_breakdown.walkin_birthday.count} />
-            <AmountRow label="Cafe Sales Revenue" amount={data.summary.cafe_revenue} count={data.counts.sales} />
-            <AmountRow label="Cafe Item Cost (COGS)" amount={data.summary.cafe_cost_of_goods} />
-            <AmountRow label="Cafe Profit" amount={data.summary.cafe_profit} emphasize />
-          </ul>
-        </section>
-        <section className={styles.card}>
-          <div className={styles.cardHeader}><div><p>BOOKINGS</p><h2>Booking revenue split</h2></div></div>
-          <ul className={styles.list}>
-            <AmountRow label="Online Playhouse" amount={data.booking_breakdown.online_playhouse.amount} count={data.booking_breakdown.online_playhouse.count} />
-            <AmountRow label="Walk-in Playhouse" amount={data.booking_breakdown.walkin_playhouse.amount} count={data.booking_breakdown.walkin_playhouse.count} />
-            <AmountRow label="Online Birthday" amount={data.booking_breakdown.online_birthday.amount} count={data.booking_breakdown.online_birthday.count} />
-            <AmountRow label="Walk-in Birthday" amount={data.booking_breakdown.walkin_birthday.amount} count={data.booking_breakdown.walkin_birthday.count} />
-          </ul>
-        </section>
-        <section className={styles.card}>
-          <div className={styles.cardHeader}><div><p>OUTGOING</p><h2>Loss and cost summary</h2></div></div>
-          <ul className={styles.list}>
-            <AmountRow label="Wastage Loss" amount={data.summary.wastage_loss} count={data.counts.wastage_records} />
-            <AmountRow label="Expense Loss" amount={data.summary.expense_loss} count={data.counts.expenses} />
-            <AmountRow label="Supplier Purchase Cost" amount={data.summary.supplier_purchase_cost} count={data.counts.supplier_purchases} />
-          </ul>
-        </section>
-      </div>
-    </>}
-  </div>;
+  );
 }

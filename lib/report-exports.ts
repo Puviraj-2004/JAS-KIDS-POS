@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
 import { PaymentDirection, SaleStatus, StockMovementType } from "@prisma/client";
@@ -233,12 +235,11 @@ export async function buildExcelReport(options: {
     summary.addRow([]);
   };
   addSection("Financial overview", [
-    ["Gross amount", financial.summary.gross_amount],
+    ["Overall income (Playhouse + Birthday + Cafe profit)", financial.summary.overall_income],
+    ["Operating profit (after Expenses & Wastage)", financial.summary.operating_profit],
+    ["Hand-over cash (Counter drawer)", financial.summary.hand_over_cash],
+    ["Bank transfer (Online + Card net)", financial.summary.bank_transfer_total],
     ["Total discounts", financial.summary.total_discounts],
-    ["Overall income", financial.summary.overall_income],
-    ["Overall expenses", financial.summary.overall_expenses],
-    ["Operating profit", financial.summary.operating_profit],
-    ["Net cash flow (after purchases)", financial.summary.net_revenue],
   ]);
   addSection("Revenue & Cafe profit", [
     ["Playhouse revenue", financial.summary.playhouse_revenue],
@@ -246,6 +247,12 @@ export async function buildExcelReport(options: {
     ["Cafe sales revenue", financial.summary.cafe_revenue],
     ["Cafe item cost (COGS)", financial.summary.cafe_cost_of_goods],
     ["Cafe profit", financial.summary.cafe_profit],
+  ]);
+  addSection("Cash hand-over breakdown", [
+    ["Counter cash received", financial.summary.cash_in],
+    ["Cash expenses paid", financial.summary.expense_cash_paid],
+    ["Supplier cash paid", financial.summary.supplier_cash_paid],
+    ["Hand-over cash", financial.summary.hand_over_cash],
   ]);
   addSection("Discounts", [
     ["Booking discounts", financial.summary.booking_discounts],
@@ -265,6 +272,11 @@ export async function buildExcelReport(options: {
   ], false);
   summary.views = [{ state: "frozen", ySplit: 5 }];
   summary.getColumn(2).alignment = { horizontal: "right" };
+
+  addDataSheet(workbook, "Items Sold Summary", [
+    { header: "Item Name", key: "name", width: 32 },
+    { header: "Total Qty Sold", key: "quantity", width: 18, style: "number" },
+  ], financial.items_sold_summary.map(item => ({ name: item.name, quantity: item.quantity })));
 
   addDataSheet(workbook, "Daily Summary", [
     { header: "Date", key: "date", width: 16 },
@@ -416,101 +428,294 @@ export async function buildPdfReport(options: {
   branchName: string;
   from: Date;
   to: Date;
+  mode?: "day" | "month";
 }) {
-  const { data, financial, branchName, from, to } = options;
-  const insights = analysis(data);
-  const document = new PDFDocument({ size: "A4", margins: { top: 58, right: 46, bottom: 54, left: 46 }, bufferPages: true, info: { Title: "JAS KIDS Financial & Operations Report", Author: "JAS KIDS POS" } });
+  const { financial, branchName, from, to, mode } = options;
+  const document = new PDFDocument({
+    size: "A4",
+    layout: "landscape",
+    margins: { top: 44, right: 38, bottom: 48, left: 38 },
+    bufferPages: true,
+    info: { Title: "JAS KIDS Financial & Operations Report", Author: "JAS KIDS POS" },
+  });
   const pageWidth = document.page.width - document.page.margins.left - document.page.margins.right;
   const currency = (value: number) => `Rs. ${value.toLocaleString("en-LK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const ensureSpace = (height: number) => { if (document.y + height > document.page.height - document.page.margins.bottom) document.addPage(); };
-  const section = (title: string) => {
-    ensureSpace(42);
-    document.moveDown(0.7).fillColor(`#${BRAND_DARK}`).font("Helvetica-Bold").fontSize(12).text(title);
-    document.moveDown(0.35).strokeColor(`#${BORDER}`).lineWidth(1).moveTo(document.page.margins.left, document.y).lineTo(document.page.width - document.page.margins.right, document.y).stroke();
-    document.moveDown(0.45);
+  const shortMoney = (value: number) => value.toLocaleString("en-LK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const pdfSafe = (value: string) => value.replaceAll("×", "x").replaceAll("—", "-").replaceAll("–", "-");
+  const stackItems = (value: string) => {
+    const cleaned = pdfSafe(value).trim();
+    if (!cleaned || cleaned === "-") return "-";
+    return cleaned.split(",").map(part => part.trim()).filter(Boolean).join("\n");
   };
-  const table = (headers: string[], rows: string[][], widths: number[]) => {
-    const rowHeight = 24;
-    const drawRow = (values: string[], header = false) => {
-      if (!header && document.y + rowHeight + 4 > document.page.height - document.page.margins.bottom) {
-        document.addPage();
-        drawRow(headers, true);
-      }
+
+  const singleDateFormatter = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Colombo", day: "2-digit", month: "short", year: "numeric" });
+  const monthFormatter = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Colombo", month: "long", year: "numeric" });
+  const sameDay = sriLankaDate.format(from) === sriLankaDate.format(to);
+  const reportMode = mode ?? (sameDay ? "day" : "month");
+  const reportTitle = reportMode === "month" ? "Monthly Financial Report" : "Daily Financial Report";
+  const periodLabel = reportMode === "month"
+    ? monthFormatter.format(from)
+    : sameDay
+      ? singleDateFormatter.format(from)
+      : `${singleDateFormatter.format(from)} - ${singleDateFormatter.format(to)}`;
+
+  const ensureSpace = (height: number) => {
+    if (document.y + height > document.page.height - document.page.margins.bottom) document.addPage();
+  };
+
+  const section = (title: string, startNewPage = false) => {
+    if (startNewPage) {
+      document.addPage();
+      document.y = document.page.margins.top;
+    } else {
+      ensureSpace(46);
+      document.moveDown(0.75);
+    }
+    document
+      .fillColor(`#${BRAND_DARK}`)
+      .font("Helvetica-Bold")
+      .fontSize(12.5)
+      .text(title, document.page.margins.left, document.y, { width: pageWidth, align: "center" });
+    document.moveDown(0.35);
+    document
+      .strokeColor(`#${BORDER}`)
+      .lineWidth(1)
+      .moveTo(document.page.margins.left, document.y)
+      .lineTo(document.page.width - document.page.margins.right, document.y)
+      .stroke();
+    document.moveDown(0.5);
+  };
+
+  const table = (
+    headers: string[],
+    rows: string[][],
+    widths: number[],
+    aligns?: Array<"left" | "right" | "center">,
+  ) => {
+    const headerHeight = 26;
+    const fontSize = 9;
+    const getAlign = (index: number) => aligns?.[index] ?? (index === 0 ? "left" : "right");
+
+    const drawHeader = () => {
       const y = document.y;
       let x = document.page.margins.left;
-      if (header) document.rect(x, y, widths.reduce((sum, width) => sum + width, 0), rowHeight).fill(`#${BRAND}`);
-      values.forEach((value, index) => {
-        document.fillColor(header ? "#FFFFFF" : `#${BRAND_DARK}`).font(header ? "Helvetica-Bold" : "Helvetica").fontSize(8.5)
-          .text(value, x + 6, y + 7, { width: widths[index] - 12, height: rowHeight - 8, ellipsis: true, align: index === 0 ? "left" : "right" });
+      document.rect(x, y, widths.reduce((sum, w) => sum + w, 0), headerHeight).fill(`#${BRAND}`);
+      headers.forEach((headerText, index) => {
+        document
+          .fillColor("#FFFFFF")
+          .font("Helvetica-Bold")
+          .fontSize(8.8)
+          .text(headerText, x + 6, y + 8, { width: widths[index] - 12, align: getAlign(index), lineBreak: false });
         x += widths[index];
       });
-      if (!header) document.strokeColor("#E3ECE8").moveTo(document.page.margins.left, y + rowHeight).lineTo(document.page.width - document.page.margins.right, y + rowHeight).stroke();
+      document.y = y + headerHeight;
+    };
+
+    const drawDataRow = (values: string[], striped: boolean) => {
+      let rowHeight = 22;
+      values.forEach((value, index) => {
+        const measured = document.font("Helvetica").fontSize(fontSize).heightOfString(value || " ", { width: Math.max(18, widths[index] - 10) });
+        if (measured + 12 > rowHeight) rowHeight = Math.ceil(measured + 12);
+      });
+
+      if (document.y + rowHeight + 4 > document.page.height - document.page.margins.bottom) {
+        document.addPage();
+        document.y = document.page.margins.top;
+        drawHeader();
+      }
+
+      const y = document.y;
+      let x = document.page.margins.left;
+      if (striped) {
+        document.rect(x, y, widths.reduce((sum, w) => sum + w, 0), rowHeight).fill("#F7FAF8");
+      }
+      values.forEach((value, index) => {
+        document
+          .fillColor(`#${BRAND_DARK}`)
+          .font("Helvetica")
+          .fontSize(fontSize)
+          .text(value || "-", x + 5, y + 6, { width: widths[index] - 10, align: getAlign(index) });
+        x += widths[index];
+      });
+      document
+        .strokeColor("#E3ECE8")
+        .lineWidth(0.7)
+        .moveTo(document.page.margins.left, y + rowHeight)
+        .lineTo(document.page.width - document.page.margins.right, y + rowHeight)
+        .stroke();
       document.y = y + rowHeight;
     };
-    drawRow(headers, true);
-    if (!rows.length) drawRow(["No records for this period", ...headers.slice(1).map(() => "")]);
-    rows.forEach(row => drawRow(row));
+
+    drawHeader();
+    if (!rows.length) {
+      drawDataRow(["No records for this period", ...headers.slice(1).map(() => "")], false);
+    } else {
+      rows.forEach((row, idx) => drawDataRow(row, idx % 2 === 1));
+    }
   };
 
-  document.rect(0, 0, document.page.width, 126).fill(`#${BRAND_DARK}`);
-  document.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(22).text("JAS KIDS", 46, 38);
-  document.fillColor(`#${GOLD}`).fontSize(10).text("FINANCIAL & OPERATIONS REPORT", 46, 70);
-  document.fillColor("#DDEAE5").font("Helvetica").fontSize(9)
-    .text(`${branchName}  •  ${sriLankaDate.format(from)} to ${sriLankaDate.format(to)}`, 46, 91)
-    .text(`Generated ${sriLankaDateTime.format(new Date())}`, 46, 106);
-  document.y = 148;
+  // --- Page 1: Professional Header with JAS Kids Logo ---
+  document.rect(0, 0, document.page.width, 6).fill(`#${BRAND}`);
+  document.rect(0, 6, document.page.width, 84).fill("#F5FAF7");
+  document.strokeColor(`#${BORDER}`).lineWidth(1).moveTo(0, 90).lineTo(document.page.width, 90).stroke();
 
+  const logoPath = path.join(process.cwd(), "public", "Jaskids_Logo.png");
+  let titleX = document.page.margins.left;
+  if (fs.existsSync(logoPath)) {
+    try {
+      document.image(logoPath, document.page.margins.left, 22, { height: 46 });
+      titleX = document.page.margins.left + 148;
+    } catch {
+      titleX = document.page.margins.left;
+    }
+  }
+
+  document
+    .fillColor(`#${BRAND_DARK}`)
+    .font("Helvetica-Bold")
+    .fontSize(15)
+    .text(reportTitle, titleX, 26, { width: pageWidth - (titleX - document.page.margins.left) - 120 });
+  document
+    .fillColor(`#${BRAND}`)
+    .font("Helvetica-Bold")
+    .fontSize(9.5)
+    .text(`${branchName}  |  ${periodLabel}`, titleX, 47, { width: pageWidth - (titleX - document.page.margins.left) - 120 });
+
+  // Small Generated Date & Time in top-right corner
+  document
+    .fillColor("#6B7E76")
+    .font("Helvetica")
+    .fontSize(7.2)
+    .text(`Generated: ${sriLankaDateTime.format(new Date())}`, document.page.margins.left, 16, {
+      width: pageWidth,
+      align: "right",
+    });
+
+  document.y = 108;
+
+  // --- 3 Key Values (Hero Cards) ---
   const cards = [
-    ["INCOME", financial.summary.overall_income],
-    ["EXPENSES", financial.summary.overall_expenses],
-    ["OPERATING PROFIT", financial.summary.operating_profit],
+    ["OVERALL INCOME", financial.summary.overall_income, "Playhouse + Birthday + Cafe Profit"],
+    ["OPERATING PROFIT", financial.summary.operating_profit, "After Expenses & Wastage"],
+    ["HAND-OVER CASH", financial.summary.hand_over_cash, "Counter Cash In - Cash Out"],
   ] as const;
   const cardGap = 10;
   const cardWidth = (pageWidth - cardGap * 2) / 3;
-  cards.forEach(([label, value], index) => {
+  cards.forEach(([label, value, subtitle], index) => {
     const x = document.page.margins.left + index * (cardWidth + cardGap);
-    document.roundedRect(x, 148, cardWidth, 62, 5).fillAndStroke(index === 2 ? `#${LIGHT}` : "#F7FAF8", `#${BORDER}`);
-    document.fillColor(`#${BRAND}`).font("Helvetica-Bold").fontSize(7.5).text(label, x + 10, 160, { width: cardWidth - 20 });
-    document.fillColor(`#${BRAND_DARK}`).fontSize(11).text(currency(value), x + 10, 180, { width: cardWidth - 20, ellipsis: true });
+    document.roundedRect(x, 108, cardWidth, 68, 6).fillAndStroke(index === 1 ? `#${LIGHT}` : "#FFFFFF", `#${BORDER}`);
+    document.fillColor(`#${BRAND}`).font("Helvetica-Bold").fontSize(7.5).text(label, x + 10, 118, { width: cardWidth - 20 });
+    document.fillColor(`#${BRAND_DARK}`).font("Helvetica-Bold").fontSize(13).text(currency(value), x + 10, 134, { width: cardWidth - 20, ellipsis: true });
+    document.fillColor("#6B7E76").font("Helvetica").fontSize(7).text(subtitle, x + 10, 156, { width: cardWidth - 20, ellipsis: true });
   });
-  document.y = 220;
+  document.y = 192;
 
-  section("Revenue and discounts");
-  table(["Category", "Amount"], [
-    ["Gross amount", currency(financial.summary.gross_amount)],
-    ["Booking discounts", currency(financial.summary.booking_discounts)],
-    ["Sales discounts", currency(financial.summary.sale_discounts)],
-    ["Playhouse revenue", currency(financial.summary.playhouse_revenue)],
-    ["Birthday revenue", currency(financial.summary.birthday_revenue)],
-    ["Cafe sales revenue", currency(financial.summary.cafe_revenue)],
-    ["Cafe item cost (COGS)", currency(financial.summary.cafe_cost_of_goods)],
-    ["Cafe profit", currency(financial.summary.cafe_profit)],
-  ], [pageWidth * 0.6, pageWidth * 0.4]);
+  // --- Clean Incoming vs Outgoing Summary (Page 1) ---
+  section("Incoming Summary", false);
+  table(
+    ["Incoming Category", "Amount"],
+    [
+      ["Playhouse Revenue", currency(financial.summary.playhouse_revenue)],
+      ["Birthday Revenue", currency(financial.summary.birthday_revenue)],
+      ["Cafe Profit (Sales - Cost)", currency(financial.summary.cafe_profit)],
+      ["Overall Income", currency(financial.summary.overall_income)],
+      ["Bank Transfer Received (Online + Card net)", currency(financial.summary.bank_transfer_total)],
+    ],
+    [pageWidth * 0.65, pageWidth * 0.35],
+    ["left", "right"],
+  );
 
-  section("Outgoing and activity");
-  table(["Category", "Amount / Count"], [
-    ["Wastage loss", currency(financial.summary.wastage_loss)],
-    ["Operating expenses", currency(financial.summary.expense_loss)],
-    ["Supplier purchases", currency(financial.summary.supplier_purchase_cost)],
-    ["Checked-in bookings", String(financial.counts.bookings)],
-    ["Completed sales", String(financial.counts.sales)],
-  ], [pageWidth * 0.6, pageWidth * 0.4]);
+  section("Outgoing Summary", false);
+  table(
+    ["Outgoing Category", "Amount"],
+    [
+      ["Branch Expenses", currency(financial.summary.expense_loss)],
+      ["Wastage Loss", currency(financial.summary.wastage_loss)],
+      ["Supplier Cash Paid", currency(financial.summary.supplier_cash_paid)],
+      ["Total Discounts Given", currency(financial.summary.total_discounts)],
+    ],
+    [pageWidth * 0.65, pageWidth * 0.35],
+    ["left", "right"],
+  );
 
-  section("Payment method split");
-  table(["Method", "Recorded incoming payments"], insights.paymentMethods.map(item => [item.method, currency(item.amount)]), [pageWidth * 0.6, pageWidth * 0.4]);
+  // --- Each Detail Table Starts on a New Page ---
+  section(`Bookings Summary (${financial.detailed_bookings.length})`, true);
+  table(
+    ["Ref No", "Type", "Name", "Phone", "Add-on Items", "Disc.", "Counter", "Bank"],
+    financial.detailed_bookings.map(b => [
+      pdfSafe(b.reference_no),
+      pdfSafe(b.category),
+      pdfSafe(b.parent_name),
+      pdfSafe(b.parent_phone),
+      stackItems(b.addon_items),
+      shortMoney(b.discount),
+      shortMoney(b.paid_in_counter),
+      shortMoney(b.bank_transfer),
+    ]),
+    [pageWidth * 0.14, pageWidth * 0.09, pageWidth * 0.13, pageWidth * 0.12, pageWidth * 0.22, pageWidth * 0.08, pageWidth * 0.11, pageWidth * 0.11],
+    ["left", "left", "left", "left", "left", "right", "right", "right"],
+  );
 
-  section("Daily performance");
-  table(["Date", "Income", "Outgoing", "Net"], insights.daily.map(item => [item.date, currency(item.income), currency(item.outgoing), currency(item.net)]), [pageWidth * 0.25, pageWidth * 0.25, pageWidth * 0.25, pageWidth * 0.25]);
+  section(`Cafe & Item Sales (${financial.detailed_sales.length})`, true);
+  table(
+    ["Ref No", "Products & Qty", "Sales", "Cost", "Profit", "Counter", "Bank"],
+    financial.detailed_sales.map(s => [
+      pdfSafe(s.sale_no),
+      stackItems(s.products),
+      shortMoney(s.sales_amount),
+      shortMoney(s.cost),
+      shortMoney(s.profit),
+      shortMoney(s.paid_in_counter),
+      shortMoney(s.bank_transfer),
+    ]),
+    [pageWidth * 0.15, pageWidth * 0.29, pageWidth * 0.11, pageWidth * 0.11, pageWidth * 0.11, pageWidth * 0.115, pageWidth * 0.115],
+    ["left", "left", "right", "right", "right", "right", "right"],
+  );
 
-  section("Top cafe products");
-  table(["Product", "Qty", "Revenue"], insights.products.slice(0, 15).map(item => [item.product, item.quantity.toLocaleString("en-LK"), currency(item.revenue)]), [pageWidth * 0.5, pageWidth * 0.16, pageWidth * 0.34]);
+  if (financial.detailed_expenses.length > 0) {
+    section(`Branch Expenses (${financial.detailed_expenses.length})`, true);
+    table(
+      ["Expense", "Description", "Counter", "Bank"],
+      financial.detailed_expenses.map(e => [
+        pdfSafe(e.expense_type),
+        pdfSafe(e.description),
+        shortMoney(e.paid_in_counter),
+        shortMoney(e.bank_transfer),
+      ]),
+      [pageWidth * 0.22, pageWidth * 0.48, pageWidth * 0.15, pageWidth * 0.15],
+      ["left", "left", "right", "right"],
+    );
+  }
+
+  section("Items Sold Summary (Bookings + Sales)", true);
+  table(
+    ["Item Name", "Total Qty"],
+    financial.items_sold_summary.map(item => [
+      pdfSafe(item.name),
+      Number.isInteger(item.quantity) ? String(item.quantity) : item.quantity.toFixed(2).replace(/\.?0+$/, ""),
+    ]),
+    [pageWidth * 0.72, pageWidth * 0.28],
+    ["left", "right"],
+  );
 
   const range = document.bufferedPageRange();
   for (let index = 0; index < range.count; index += 1) {
     document.switchToPage(index);
-    document.fillColor("#71867D").font("Helvetica").fontSize(8)
-      .text("JAS KIDS POS • Confidential management report", document.page.margins.left, document.page.height - 34, { width: pageWidth * 0.75 })
-      .text(`Page ${index + 1} of ${range.count}`, document.page.margins.left + pageWidth * 0.75, document.page.height - 34, { width: pageWidth * 0.25, align: "right" });
+    const savedBottomMargin = document.page.margins.bottom;
+    document.page.margins.bottom = 0;
+    document
+      .strokeColor(`#${BORDER}`)
+      .lineWidth(0.6)
+      .moveTo(document.page.margins.left, document.page.height - 36)
+      .lineTo(document.page.width - document.page.margins.right, document.page.height - 36)
+      .stroke();
+    document
+      .fillColor("#71867D")
+      .font("Helvetica")
+      .fontSize(8)
+      .text(`JAS KIDS POS  |  ${branchName}  |  ${periodLabel}`, document.page.margins.left, document.page.height - 28, { width: pageWidth * 0.72, lineBreak: false })
+      .text(`Page ${index + 1} of ${range.count}`, document.page.margins.left + pageWidth * 0.72, document.page.height - 28, { width: pageWidth * 0.28, align: "right", lineBreak: false });
+    document.page.margins.bottom = savedBottomMargin;
   }
   return pdfBuffer(document);
 }

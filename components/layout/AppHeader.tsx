@@ -110,7 +110,6 @@ export function AppHeader({ name, role, branchName, isAdmin }: Props) {
           </Link>
         ))}
       </nav>
-      <div className={styles.sidebarFooter}><div className={styles.sidebarBranch}><Store size={16} aria-hidden="true"/><span>{branchName}</span></div><small>JASKIDS · Point of sale</small></div>
     </aside>
   </>;
 }
